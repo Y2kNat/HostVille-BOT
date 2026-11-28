@@ -134,6 +134,16 @@ function analyze(content, options = {}) {
     // --- classificar -------------------------------------------------
     const result = classify({ matches, context, techniques, circumventionWeight: circWeight });
 
+    // Sinais de contexto que o chamador precisa para decidir se vale a pena
+    // gastar uma chamada da IA auxiliar. Sem isto o FilterManager não
+    // consegue distinguir "reclamação de produto" de "insulto com alvo".
+    result.contextFlags = {
+        hasComplaintPattern: !!context.hasComplaintPattern,
+        hasComplaintObject: !!context.hasComplaintObject,
+        isSelfReference: !!context.isSelfReference,
+        hasTarget: !!context.hasTarget
+    };
+
     // --- normalizado exposto (útil para logs e para o chamador) -------
     result.normalizedText = tk.merged || tk.spaced;
 

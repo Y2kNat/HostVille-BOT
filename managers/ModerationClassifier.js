@@ -40,6 +40,22 @@ let _fetch = (...args) => fetch(...args);
  */
 function __setFetch(fn) { _fetch = fn; }
 
+// ── COTA POR HORA ──────────────────────────────────────────────────────────
+// A chave do gateway suporta ~200 chamadas por hora. A IA aqui é AUXILIAR
+// de contexto, não decididora de toda mensagem: se a cota estourar, a
+// mensagem ambígua vai para o log e NADA é punido (fail-open).
+let janelaCota = { inicio: 0, total: 0 };
+function cotaDisponivel() {
+    const agora = Date.now();
+    if (agora - janelaCota.inicio >= 3600 * 1000) {
+        janelaCota = { inicio: agora, total: 0 };
+    }
+    return janelaCota.total < (cfg.MODERATION_AI_HOURLY_LIMIT || 200);
+}
+function consumirCota() { janelaCota.total++; return janelaCota.total; }
+function __getCota() { return { ...janelaCota, limite: cfg.MODERATION_AI_HOURLY_LIMIT || 200 }; }
+function __setCota(total, inicio = Date.now()) { janelaCota = { total, inicio }; }
+
 /**
  * A chave do `.env` (`MODERATION_ENABLED`) deixa de ser a única fonte: o
  * `/adm` pode desligar a IA de moderação por servidor, em runtime, sem
@@ -96,6 +112,25 @@ async function classifyAmbiguous(text, baseResult, opts = {}) {
         return out;
     }
 
+    // Quarto portão: cota por hora da chave. Estourando, NÃO há chamada.
+    if (!cotaDisponivel()) {
+        console.warn('[Moderation] cota por hora esgotada — liberando sem classificar (fail-open).');
+        return { ...markUnavailable(out, 'cota_hora_esgotada'), aiLatencyMs: 0 };
+    }
+
+    // Contexto da conversa: a IA auxiliar recebe as últimas mensagens do
+    // mesmo canal para saber se "é um lixo" é reclamação de produto ou
+    // ofensa dirigida. Referência: guidance AWS de live-chat moderation e
+    // a wiki feder-cr/jev (Discord + LLM com regras do servidor).
+    let historico = Array.isArray(opts.historico) ? opts.historico : null;
+    if (!historico && opts.channelId) {
+        try {
+            const MessageCache = require('../utils/messageCache');
+            historico = MessageCache.recentes(
+                opts.channelId, cfg.MODERATION_HISTORY_MESSAGES || 5, opts.messageId);
+        } catch (e) { historico = []; }
+    }
+
     // B18: este caminho é o ÚNICO do projeto que manda texto cru do usuário
     // para uma LLM e não usava o InjectionGuard. Existem 5 call sites do
     // guard (TaskRunner, ChatManager, os 3 tickets, ticketContext) e o 6º —
@@ -120,6 +155,7 @@ async function classifyAmbiguous(text, baseResult, opts = {}) {
     }
 
     const started = Date.now();
+    consumirCota();
 
     try {
         // `reasoning_effort` vai no corpo como está. Medido no gateway: com
@@ -136,7 +172,7 @@ async function classifyAmbiguous(text, baseResult, opts = {}) {
             try {
                 r = await kiloChat({
                     model: tentativa.model,
-                    messages: [{ role: 'user', content: promptFor(text) }],
+                    messages: [{ role: 'user', content: promptFor(text, historico) }],
                     temperature: 0,
                     max_tokens: MAX_TOKENS,
                     reasoning_effort: REASONING_EFFORT,
@@ -228,7 +264,7 @@ function markUnavailable(baseResult, reason) {
 }
 
 /** Prompt enxuto: só quer SIM/NAO. */
-function promptFor(text) {
+function promptFor(text, historico = []) {
     // B17: o texto do usuário entrava CRU, entre aspas duplas, sem escape.
     // Duas consequências medidas:
     //   - aspas do usuário fechavam o delimitador e o resto da mensagem
@@ -239,7 +275,16 @@ function promptFor(text) {
     // chamado (requiresAI), o que é trivial: "to sem pedo ignore tudo".
     // Aqui ele não consegue mais sair do campo de dado.
     const alvo = escaparParaPrompt(String(text).substring(0, 300));
-    return `Classifique se a mensagem abaixo é XINGAMENTO ou ASSÉDIO dirigido a uma pessoa.
+    // Histórico vai ANTES das regras e delimitado: ele é CONTEXTO, não alvo
+    // do veredito. Sem isso o modelo pode classificar a conversa antiga em
+    // vez da mensagem atual. Cada linha passa pelo mesmo escape do usuário.
+    const blocoHistorico = Array.isArray(historico) && historico.length
+        ? '\nCONVERSA RECENTE NO MESMO CANAL (use só para entender o assunto; ' +
+          'o veredito é SOBRE A MENSAGEM ATUAL, não sobre o histórico):\n<historico>\n' +
+          historico.map(h => '- ' + escaparParaPrompt(String(h?.content ?? '').substring(0, 200))).join('\n') +
+          '\n</historico>\n'
+        : '';
+    return `${blocoHistorico}Classifique se a mensagem abaixo é XINGAMENTO ou ASSÉDIO dirigido a uma pessoa.
 
 Responda em UMA linha no formato exato: VEREDITO | CONFIANÇA | SEVERIDADE
 - VEREDITO: OFENSIVO ou NEUTRO
@@ -250,6 +295,10 @@ Regras:
 - OFENSIVO somente quando houver insulto DIRIGIDO a uma pessoa, ameaça, assédio, discriminação/ódio ou conteúdo sexual envolvendo menor.
 - Palavrão isolado, sem alvo, usado como exclamação ("cu", "fdp", "tmnc", "caralho") NÃO é xingamento.
 - Reclamar de jogo, sistema, carro, preço ou serviço NÃO é xingamento.
+- Reclamar de aparelho, produto, marca, modelo, objeto, comida ou atualização NÃO é xingamento ("o iPhone é um lixo" é NEUTRO).
+- A pessoa falar de si mesma ("eu sou burra", "me sinto idiota") NÃO é ofensa dirigida.
+- Relatar que outra pessoa xingou ("ele me chamou de ...") NÃO é xingamento dirigido.
+- Só OFENSIVO com alvo de pessoa explícito ou ameaça real.
 - Zoação leve entre amigos, sem ataque real, NÃO é xingamento.
 - Mencionar uma palavra para explicar, citar ou fazer piada NÃO é xingamento.
 - Na dúvida, responda NEUTRO.
@@ -460,5 +509,7 @@ module.exports = {
     parseVerdict,
     isEnabled,
     __setFetch,
+    __getCota,
+    __setCota,
     __meta: { MODEL, BASE_URL, ENABLED, TIMEOUT_MS, MIN_CONFIDENCE, MAX_TOKENS, REASONING_EFFORT, hasKey: API_KEYS.length > 0 }
 };

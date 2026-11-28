@@ -322,6 +322,19 @@ const threatAmbiguousTerms = [
 const fuzzyBlockedPairs = [
     ['sapato', 'sapatao'],   // medido: "sapato" ~ "sapatão" (dist 1)
     ['sapato', 'sapaton'],   // mesma raiz, grafia alternativa
+
+    // Calibrado com FRASES REAIS dos logs (logs/bot-*.log, 350 mensagens
+    // moderadas). Cada par abaixo é um falso positivo medido, não suspeita:
+    //   "Tem de graça"                  -> "desgraca"  (degraca ~ desgraca)
+    //   "A faixa etária do pessoal"     -> "otaria"    (etaria ~ otaria)
+    //   "Será que parei de ser minoria?"-> "minor"     (embedded em "minoria")
+    //   "Kia picanto eram os BYD..."    -> "pica"      (embedded em "picanto")
+    //   "o desgrama apagou os carros"   -> "desgraca"  (desgrama ~ desgraca)
+    ['degraca', 'desgraca'],
+    ['etaria', 'otaria'],
+    ['minoria', 'minor'],
+    ['picanto', 'pica'],
+    ['desgrama', 'desgraca'],
 ];
 
 /**
@@ -339,6 +352,50 @@ for (const [palavra, termo] of fuzzyBlockedPairs) {
     // "sapatão" continua sendo pega por token.
     fuzzyBlockedTerms.add(String(termo).toLowerCase());
 }
+
+// ===========================================================================
+// RECLAMAÇÃO DE OBJETO / PRODUTO  [calibrado com frases reais dos logs]
+// ===========================================================================
+// A queixa que originou esta reformulação foi exatamente "o iPhone 7 Plus é
+// um lixo". O motor antigo só reconhecia reclamação quando a frase continha
+// a PALAVRA "sistema/jogo/bot" (COMPLAINT_RE). Produto concreto, marca, nome
+// de jogo e peça de carro passavam como insulto pessoal — medido em 350
+// mensagens reais: "roblox é mt lixo", "GRAN TURISMO 5 É MT RUIM",
+// "Kia picanto ... BYD dolphin", "é de graça na steam".
+//
+// Isto NÃO é uma whitelist de palavra solta. Segue o padrão do
+// glin-profanity (`whitelist` casa a FRASE, não o token): só conta quando
+// há construção de reclamação — objeto + cópula + artigo/intensificador.
+// "o desgrama apagou os carros" NÃO casa: "carros" aparece, mas não há
+// "carro é um <termo>".
+const complaintObjects = [
+    'iphone', 'ipad', 'celular', 'smartphone', 'computador', 'pc', 'notebook',
+    'monitor', 'tv', 'televisao', 'fone', 'fone de ouvido', 'teclado', 'mouse',
+    'carro', 'moto', 'bicicleta', 'ford', 'kia', 'byd', 'picanto', 'dolphin',
+    'esportivo', 'carreta', 'casa', 'apartamento', 'imovel',
+    'pizza', 'comida', 'hamburguer', 'cafe', 'cerveja', 'agua', 'prato',
+    'roupa', 'camiseta', 'sapato', 'tenis', 'livro', 'filme', 'serie', 'musica',
+    'viagem', 'hotel', 'produto', 'aparelho', 'equipamento', 'preco', 'marca',
+    'modelo', 'atualizacao', 'update', 'patch', 'versao',
+    'roblox', 'gran turismo', 'gt5', 'ps3', 'ps4', 'ps5', 'steam', 'gta',
+    'jogo', 'sistema', 'servidor', 'server', 'bot', 'app', 'site', 'conta',
+    'comando', 'regra', 'evento', 'rede', 'internet', 'wifi', 'entrega',
+    'delivery', 'servico', 'simulador', 'mod', 'plugin'
+];
+
+// Cópula + artigo/intensificador: o que separa "o carro é um lixo" de
+// "o carro, seu lixo" (este último tem alvo de pessoa e NÃO é suprimido).
+const complaintCopulas = ['e', 'eh', 'ta', 'tah', 'esta', 'ficou', 'virou', 'parece'];
+const complaintIntensifiers = ['um', 'uma', 'o', 'a', 'mt', 'muito', 'super', 'bem', 'meio', 'tão', 'tanto'];
+
+// Auto-referência: "eu sou burra", "tô me sentindo burra", "não sou tão
+// burra assim". Medido em frases reais que hoje geram warn: 8 variantes de
+// "burra" dita pela própria pessoa. Só suprime insulto/contextual — nunca
+// ameaça (eu vou te matar) nem termo absoluto.
+const selfReferenceMarkers = [
+    'eu', 'me', 'mim', 'eu mesma', 'eu mesmo', 'me sentindo', 'me acho',
+    'me parece', 'não sou', 'n sou', 'parecer', 'fui eu', 'sou eu'
+];
 
 const exclamationTerms = [
     'fds', 'prr', 'tnc', 'vtnc', 'vsf', 'vsfd', 'cu', 'caralho', 'crl', 'crlh',
@@ -437,6 +494,7 @@ const rules = {
     aggressionMarkers,
     contextSuppressors,
     threatTerms, threatAmbiguousTerms, exclamationTerms,
+    complaintObjects, complaintCopulas, complaintIntensifiers, selfReferenceMarkers,
     fuzzyBlocked, fuzzyBlockedPairs, fuzzyBlockedTerms,
     leetMap
 };
@@ -481,6 +539,7 @@ module.exports = {
     illegalTerms, ambiguousTerms, hardBlockTerms, directInsults, profanities,
     contextualTerms, circumventionTerms, shortSensitiveTerms,
     aggressionMarkers, contextSuppressors, threatTerms, threatAmbiguousTerms, exclamationTerms,
+    complaintObjects, complaintCopulas, complaintIntensifiers, selfReferenceMarkers,
     fuzzyBlocked, fuzzyBlockedPairs, fuzzyBlockedTerms,
     leet: leetMap,
     // compatibilidade

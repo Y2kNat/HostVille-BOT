@@ -401,7 +401,11 @@ module.exports = {
         const soUrl = urlBypass.isSoUrl(message.content);
         const modResult = soUrl
             ? { flagged: false, decision: DECISION.FINAL_CLEAN, aiStatus: AI_STATUS.NOT_NEEDED, severity: 'none', confidence: 0, matched: [], reasons: ['url_only'] }
-            : await FilterManager.decide(message.content, { guildId: message.guild.id });
+            : await FilterManager.decide(message.content, {
+                guildId: message.guild.id,
+                channelId: message.channel.id,
+                messageId: message.id
+            });
 
         // ── O QUE ANTES SÓ IA PARA O CONSOLE ────────────────────────────
         // Três casos que se perdiam: o caso `needs_review` (a IA caiu e o
@@ -434,7 +438,12 @@ module.exports = {
                 // senão parece que o filtro desligou sozinho.
                 acao = 'review';
             }
-            if (!casoNeedsReview && staffOuAdmin) acao = 'staff';
+            // ISONOMIA: a staff entra no mesmo cálculo de qualquer membro.
+            // E com `punicao_auto=false` nada é punido de fato — gravar
+            // 'punido' faria o painel do /adm mentir sobre a ação tomada.
+            if (acao === 'punido' && !Features.ligadoSync('punicao_auto', message.guild.id)) {
+                acao = 'detectado';
+            }
             // No modo resposta fixa não há punição. Deixar 'punido' faria a
             // tela do /adm mostrar "apagados + avisados" gente que ficou
             // no canal. 'limpo' entra no "autorizado" do agregado.
@@ -478,12 +487,7 @@ module.exports = {
             // alguém do staff usou um termo bloqueado.
             logModeration('Palavras ofensivas detectadas', message.author, message.content, message.channel,
                 `${foundWord || 'desconhecida'} [${modResult.category}/${modResult.severity} conf=${modResult.confidence} via=${modResult.aiStatus}]` +
-                `${staffOuAdmin ? ' (staff/admin: SEM PUNICAO)' : ''}`);
-
-            if (staffOuAdmin) {
-                // Staff não é apagada nem warnada. Segue o fluxo normal.
-                return;
-            }
+                `${staffOuAdmin ? ' (staff/admin: MESMA REGRA)' : ''}`);
 
             // MODO RESPOSTA FIXA ligado (chave `roast` / PROFANITY_AI_ROAST):
             // a detecção fica registrada, mas ninguém é apagado nem warnado.

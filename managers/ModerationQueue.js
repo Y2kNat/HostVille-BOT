@@ -62,12 +62,24 @@ function work() {
 async function process(item) {
     const { message, modResult } = item;
     const text = String(message.content || '').trim();
-    const h = hash(text);
+    // Mesmo texto em canais diferentes (ou com conversa anterior diferente)
+    // NÃO pode herdar veredito: a chave inclui canal + ids do histórico.
+    let historico = [];
+    try {
+        historico = require('../utils/messageCache').recentes(
+            message.channel.id, config.MODERATION_HISTORY_MESSAGES || 5, message.id);
+    } catch (e) { /* cache de mensagem indisponível: segue sem histórico */ }
+    const h = hash(text + '|' + message.channel.id + '|' + historico.map(x => x.id).join(','));
     let result = cacheGet(h);
     if (!result) {
         try {
             result = await comRetry(
-                () => ModerationClassifier.classifyMessage(text, modResult || {}, { guildId: message.guild.id }),
+                () => ModerationClassifier.classifyMessage(text, modResult || {}, {
+                    guildId: message.guild.id,
+                    channelId: message.channel.id,
+                    messageId: message.id,
+                    historico
+                }),
                 { tentativas: 3, baseMs: 1000, contexto: 'moderacao' }
             );
             cacheSet(h, result);
@@ -124,4 +136,9 @@ function enqueue(message, modResult) {
 
 function getStats() { return Object.assign({}, stats, { queue: queue.length, active }); }
 
-module.exports = { enqueue, getStats };
+// Só para teste: a chave de cache precisa ser distinta por canal/histórico.
+function __chaveCache(texto, canalId, historico = []) {
+    return hash(String(texto || '').trim() + '|' + String(canalId || '') + '|' + historico.map(x => x.id).join(','));
+}
+
+module.exports = { enqueue, getStats, __chaveCache };
