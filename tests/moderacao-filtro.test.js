@@ -828,6 +828,45 @@ function nenhumFlag(casos) {
     });
 
     // ================================================================
+    // HOMOFOBIA / TRANSOFOBIA — caso real do tche7832 nos logs
+    // ================================================================
+
+    await teste('slur de identidade é pego, mesmo com "server" na frase', () => {
+        // Frase REAL do usuario tche7832 (821784654826569761) em 26/11.
+        // O motor antigo deixava passar: "travequinho" nao existia e o
+        // "server" derrubava o score como se fosse reclamacao de sistema.
+        todosFlag([
+            'o travequinho de bosta voltou pro server',
+            'o traveco tá aqui de novo',
+            'o marica chegou',
+            'que fresco, não aguenta nada',
+        ]);
+        const r = engine.analyze('o travequinho de bosta voltou pro server');
+        assert.strictEqual(r.category, 'slur', `categoria ${r.category}`);
+    });
+
+    await teste('identidade citada com respeito NÃO é ofensa', () => {
+        // "gay", "lésbica", "trans", "transexual" e "LGBT" são termos de
+        // identidade: só viram ofensa com marcador de agressão.
+        nenhumFlag([
+            'ele é gay e eu respeito',
+            'minha amiga é lésbica',
+            'ela é trans, e daí?',
+            'sou transexual e orgulhoso disso',
+            'a comunidade LGBT merece respeito',
+            'a trave do telhado quebrou',
+            'o transporte atrasou de novo',
+        ]);
+    });
+
+    await teste('identidade + agressão é ofensa', () => {
+        todosFlag([
+            'seu gay de merda',
+            'viadagem não combina com você',
+        ]);
+    });
+
+    // ================================================================
     console.log(`\n  ${passou} passaram, ${falhou} falharam`);
     if (falhou) {
         console.log('\n  FALHAS (worklist — cada uma é um bug a corrigir):');

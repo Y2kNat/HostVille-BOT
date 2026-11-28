@@ -27,6 +27,10 @@ const { SEVERITY, ACTION, AI_STATUS, REASON, DECISION } = require('./constants')
  */
 const MATCH_ORDER = [
     'illegal',            // absoluto
+    // Homofobia/transfobia: slur pejorativo por si só, mas ainda
+    // suprimível por citação, técnico, roleplay e humor — ao contrário
+    // de `illegal`, que é absoluto.
+    'hateSlur',
     'hardBlock',          // xingamento com supressão de contexto
     'directInsult',       // insulto direto
     // BUG 7: ameaça DIRETA, categoria própria. Fica depois de directInsult
@@ -46,13 +50,19 @@ const MATCH_ORDER = [
     'profanity',          // expletivo
     'shortSensitive',     // termos curtos
     'contextual',         // precisa marcador
+    'identity',           // gay/lésbica/trans/LGBT — só com agressão
     'circumvention',      // escrita alternativa
     'ambiguous'           // "pedo" — caso especial
 ];
 
 // Termos curtos nunca entram em fuzzy/embutido: sem fronteira, "cu" casaria
 // dentro de "cursor"/"cuidado".
-const NO_FUZZY = new Set(['shortSensitive', 'circumvention', 'contextual', 'ambiguous', 'threat', 'threatSoft']);
+const NO_FUZZY = new Set([
+    'shortSensitive', 'circumvention', 'contextual', 'ambiguous', 'threat', 'threatSoft',
+    // "trans" casaria dentro de "transporte"/"transação" e "gay" dentro
+    // de palavras comuns se fuzzy/embedded fossem permitidos.
+    'hateSlur', 'identity'
+]);
 
 /**
  * @param {string} content
@@ -131,8 +141,18 @@ function analyze(content, options = {}) {
         }
     }
 
+    // Slur de identidade NÃO é "reclamação de sistema". Sem isto,
+    // "o travequinho de bosta voltou pro server" era salvo pelo `server`
+    // (complaint -0.25 + complaint_object -0.20) e saía low. Citação,
+    // técnico, roleplay e humor continuam suprimindo normalmente.
+    const temSlur = matches.some(m => m.category === 'hateSlur');
+    const contextParaScore = temSlur
+        ? { ...context, signals: context.signals.filter(s =>
+            !['complaint', 'complaint_object', 'complaint_pattern'].includes(s.signal)) }
+        : context;
+
     // --- classificar -------------------------------------------------
-    const result = classify({ matches, context, techniques, circumventionWeight: circWeight });
+    const result = classify({ matches, context: contextParaScore, techniques, circumventionWeight: circWeight });
 
     // Sinais de contexto que o chamador precisa para decidir se vale a pena
     // gastar uma chamada da IA auxiliar. Sem isto o FilterManager não

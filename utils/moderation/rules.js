@@ -27,7 +27,13 @@ const WEIGHTS = {
     // Acima de directInsult (0.45) porque a ameaça é mais grave que o
     // insulto: insulto ofende, ameaça promete violência. Antes estas
     // frases passavam com score 0 e nenhuma match.
-    threat: 0.55
+    threat: 0.55,
+    // Slur de identidade (homofobia/transfobia): pejorativo por si só,
+    // acima do insulto comum. Ainda suprimível por citação/técnico/humor.
+    hateSlur: 0.55,
+    // Termo de identidade (gay, lésbica, trans, LGBT): peso de contexto,
+    // só vira ofensa com marcador de agressão — ver classifier.js.
+    identity: 0.22
 };
 
 // Confiança por tipo de match, somada ao score como bônus de evidência.

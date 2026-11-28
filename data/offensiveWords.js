@@ -402,6 +402,36 @@ const selfReferenceMarkers = [
     'me parece', 'não sou', 'n sou', 'parecer', 'fui eu', 'sou eu'
 ];
 
+// ===========================================================================
+// HOMOFOBIA / TRANSOFOBIA  [pedido do dono, 28/11]
+// ===========================================================================
+// Caso real nos registros: tche7832 escreveu "o travequinho de bosta voltou
+// pro server" e o motor deixou passar — "travequinho" não existia no
+// dicionário e "bosta" sozinha virou reclamação de sistema.
+//
+// hateSlurs = termo PEJORATIVO por si só. Não inclui "gay", "lésbica",
+// "trans" nem "travesti": esses são termos de identidade e aparecem em
+// frase legítima ("sou transexual e orgulhoso", "direitos LGBT").
+// Os que já vivem em directInsults (viado, viadinho, bichinha, sapatão)
+// continuam lá — não duplicamos para não somar peso duas vezes.
+const hateSlurs = [
+    'marica', 'maricão', 'maricao', 'maricon', 'maricón',
+    'fresco', 'fresca', 'frescão', 'frescao', 'frescura',
+    'traveco', 'travequinho', 'travezinho', 'travestizinho',
+    'shemale', 'ladyboy', 'bichona', 'sapatona', 'sapatão',
+    'viadagem', 'bicharada'
+];
+
+// Termos de identidade: SÓ viram ofensa com marcador de agressão junto.
+// "ele é gay", "minha amiga é lésbica", "ela é trans" ficam limpos.
+const identityTerms = [
+    'gay', 'gays', 'lésbica', 'lesbica', 'lésbico', 'lesbico',
+    'homossexual', 'trans', 'transexual', 'transgênero', 'transgenero',
+    'não binário', 'nao binario', 'bissexual', 'cisgênero', 'cisgenero',
+    'lgbt', 'lgbtq', 'lgbtqia', 'drag queen',
+    'mulher trans', 'homem trans', 'pessoa trans'
+];
+
 const exclamationTerms = [
     'fds', 'prr', 'tnc', 'vtnc', 'vsf', 'vsfd', 'cu', 'caralho', 'crl', 'crlh',
 ];
@@ -499,6 +529,7 @@ const rules = {
     aggressionMarkers,
     contextSuppressors,
     threatTerms, threatAmbiguousTerms, exclamationTerms,
+    hateSlurs, identityTerms,
     complaintObjects, complaintCopulas, complaintIntensifiers, selfReferenceMarkers,
     fuzzyBlocked, fuzzyBlockedPairs, fuzzyBlockedTerms,
     leetMap
@@ -526,6 +557,8 @@ function buildIndex() {
     for (const t of threatTerms) add(t, 'threat');
     for (const t of threatAmbiguousTerms) add(t, 'threatSoft');
     for (const t of shortSensitiveTerms) add(t, 'shortSensitive');
+    for (const t of hateSlurs) add(t, 'hateSlur');
+    for (const t of identityTerms) add(t, 'identity');
     return idx;
 }
 
@@ -544,6 +577,7 @@ module.exports = {
     illegalTerms, ambiguousTerms, hardBlockTerms, directInsults, profanities,
     contextualTerms, circumventionTerms, shortSensitiveTerms,
     aggressionMarkers, contextSuppressors, threatTerms, threatAmbiguousTerms, exclamationTerms,
+    hateSlurs, identityTerms,
     complaintObjects, complaintCopulas, complaintIntensifiers, selfReferenceMarkers,
     fuzzyBlocked, fuzzyBlockedPairs, fuzzyBlockedTerms,
     leet: leetMap,

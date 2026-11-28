@@ -298,6 +298,8 @@ Regras:
 - Reclamar de aparelho, produto, marca, modelo, objeto, comida ou atualização NÃO é xingamento ("o iPhone é um lixo" é NEUTRO).
 - A pessoa falar de si mesma ("eu sou burra", "me sinto idiota") NÃO é ofensa dirigida.
 - Relatar que outra pessoa xingou ("ele me chamou de ...") NÃO é xingamento dirigido.
+- Homofobia e transfobia SÃO ofensa: xingar alguém de "viado", "travequinho", "traveco", "marica", "fresco", "bicha" é OFENSIVO, mesmo que a frase também cite um produto, servidor ou sistema.
+- Falar de identidade com respeito ("sou gay", "ela é trans", "comunidade LGBT") NÃO é ofensa.
 - Só OFENSIVO com alvo de pessoa explícito ou ameaça real.
 - Zoação leve entre amigos, sem ataque real, NÃO é xingamento.
 - Mencionar uma palavra para explicar, citar ou fazer piada NÃO é xingamento.
