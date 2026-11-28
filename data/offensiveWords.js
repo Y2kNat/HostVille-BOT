@@ -335,6 +335,9 @@ const fuzzyBlockedPairs = [
     ['minoria', 'minor'],
     ['picanto', 'pica'],
     ['desgrama', 'desgraca'],
+    // "o colega trouxe biscoitos" -> "trouxa" (fuzzy, dist 1). Medido
+    // novamente no teste de 100 frases aleatórias em tempo real.
+    ['trouxe', 'trouxa'],
 ];
 
 /**
@@ -377,6 +380,8 @@ const complaintObjects = [
     'roupa', 'camiseta', 'sapato', 'tenis', 'livro', 'filme', 'serie', 'musica',
     'viagem', 'hotel', 'produto', 'aparelho', 'equipamento', 'preco', 'marca',
     'modelo', 'atualizacao', 'update', 'patch', 'versao',
+    'cadeira', 'mesa', 'sofa', 'estante', 'guarda roupa', 'projeto', 'relatorio',
+    'biscoito', 'papel', 'caneta', 'copo', 'prato',
     'roblox', 'gran turismo', 'gt5', 'ps3', 'ps4', 'ps5', 'steam', 'gta',
     'jogo', 'sistema', 'servidor', 'server', 'bot', 'app', 'site', 'conta',
     'comando', 'regra', 'evento', 'rede', 'internet', 'wifi', 'entrega',

@@ -67,7 +67,7 @@ const CHAMOU_DE_RE = /\b(chamou de|chamado de|me chamou|chamou-me|chamou ele de|
 // A diferença é o que vem DEPOIS: "seu fdp" é insulto dirigido; "fds que
 // coisa" é explosão. Sem sinal de alvo nem deagnesco, o termo curto é
 // exclamação pura e não pode punir.
-const SINAL_ALVO_FORTE_RE = /\b(vc|voce|voces|vcs|tu|ele|ela|eles|elas|aquele|aquela|fulano|mim|contigo)\b/iu;
+const SINAL_ALVO_FORTE_RE = /\b(vc|voce|voces|vcs|tu|ele|ela|eles|elas|fulano|mim|contigo)\b/iu;
 const RP_RE = new RegExp('\\b(' + rules.contextSuppressors.roleplay.map(escapeRe).join('|') + ')\\b', 'iu');
 const MARKER_RE = new RegExp('(^|[^\\p{L}\\p{N}])(' + rules.aggressionMarkers.map(escapeRe).join('|') + ')([^\\p{L}\\p{N}]|$)', 'iu');
 
@@ -75,14 +75,24 @@ const MARKER_RE = new RegExp('(^|[^\\p{L}\\p{N}])(' + rules.aggressionMarkers.ma
 // BUG 7: 'mim' e 'contigo' entraram porque a camada de ameaça sem objeto
 // decide por alvo de pessoa, e 'some de mim' / 'fica comigo' têm alvo sem
 // pronome possessivo.
-const TARGET_RE = /\b(vc|voce|voces|vcs|tu|seu|seua|seus|suas|ele|ela|eles|elas|aquele|aquela|aqueles|aquelas|fulano|otario|otaria|idiota|burro|mentira|inutil|fraco|mim|contigo|conosco)\b/iu;
+const TARGET_RE = /\b(vc|voce|voces|vcs|tu|seu|seua|seus|suas|ele|ela|eles|elas|fulano|pessoa|pessoas|individuo|otario|otaria|idiota|burro|mentira|inutil|fraco|mim|contigo|conosco)\b/iu;
 // TARGET_RE inclui os PRÓPRIOS termos do dicionário (burro, idiota,
 // otario...) para calibrar peso. Isso é útil para o score, mas ERRADO como
 // gate de "há uma pessoa sendo atacada": em "meu irmão falou que eu sou um
 // burro" o `burro` fechava o gate e a auto-referência não era suprimida
 // (medido no teste em tempo real, 28/11). Para o gate usamos só pronomes
 // e possessivos — evidência real de alvo, nunca o insulto em si.
-const ALVO_PESSOA_RE = /\b(vc|voce|voces|vcs|tu|seu|seua|seus|suas|ele|ela|eles|elas|aquele|aquela|aqueles|aquelas|fulano|mim|contigo|conosco)\b/iu;
+const ALVO_PESSOA_RE = /\b(vc|voce|voces|vcs|tu|seu|seua|seus|suas|ele|ela|eles|elas|fulano|mim|contigo|conosco)\b/iu;
+// "aquele app", "aquela reclamação" são demonstrativos de OBJETO, não de
+// pessoa. Mantidos no TARGET_RE (para peso), mas fora do gate de alvo.
+// Também remove locutor ("ele disse que...") e oração relativa ("o livro
+// que ele indicou...") — medido nas 100 frases de 28/11.
+function limparLocutor(texto) {
+    return String(texto || '')
+        .replace(/^\s*(ele|ela|eles|elas)\s+(disse|falou|relatou|comentou|escreveu|mandou)\b/giu, ' ')
+        .replace(/\b(que|disse que|falou que|dizendo que)\s+(ele|ela|eles|elas)\b/giu, ' ');
+}
+function alvoPessoaReal(texto) { return ALVO_PESSOA_RE.test(limparLocutor(texto)); }
 
 // BUG 3: "seu"/"sua" estão em aggressionMarkers E em TARGET_RE, e é essa
 // duplicidade que produz o falso positivo.
@@ -197,7 +207,7 @@ function analyze(original, normalized) {
     const temMarcadorCru = MARKER_RE.test(haystack);
     const temContextoDeSistema = COMPLAINT_RE.test(haystack);
     const temPossessivo = /\b(seu|seus|seua|suas)\b/i.test(haystack);
-    const temPessoaForte = SINAL_ALVO_FORTE_RE.test(haystack);
+    const temPessoaForte = SINAL_ALVO_FORTE_RE.test(limparLocutor(haystack));
     // O marcador de "seu/sua" só é tratamento de pessoa quando o objeto é
     // pessoa. Com objeto de sistema e sem outro alvo, é posse de coisa.
     //
@@ -230,7 +240,7 @@ function analyze(original, normalized) {
     // carro — o "seu" cancela a whitelist inteira. O mesmo vale para
     // "roblox é mt lixo": sem alvo, a construção de reclamação derruba
     // a severidade e a decisão vira needs_review (a IA auxiliar decide).
-    const semAlvoDePessoa = !temPessoaForte && !ALVO_PESSOA_RE.test(haystack);
+    const semAlvoDePessoa = !temPessoaForte && !alvoPessoaReal(haystack);
     const hasComplaintPattern = hasComplaintPatternRaw && semAlvoDePessoa;
     const isSelfReference = isSelfReferenceRaw && semAlvoDePessoa;
     if (hasComplaintPattern) add('complaint_pattern', -0.40);
