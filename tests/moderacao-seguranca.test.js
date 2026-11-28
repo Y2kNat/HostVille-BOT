@@ -365,21 +365,20 @@ function trechoEntre(src, inicio, fim) {
 
     await teste('[B24] RESPONDER_CANAL exige permissão', () => {
         const src = fs.readFileSync(path.join(RAIZ, 'managers/StaffLearner.js'), 'utf8');
-        const bloco = trechoEntre(src, 'EXIGEM_PERMISSAO', 'console.log(`⚡ Executando');
-        assert.ok(bloco, 'a lista de ações que exigem permissão sumiu');
-        assert.ok(/RESPONDER_CANAL/.test(bloco),
-            'RESPONDER_CANAL não está na lista de ações que exigem canModerate — ' +
-            'qualquer membro do canal de aprendizado manda o bot postar em ' +
-            'qualquer canal, com texto gerado por IA');
+        const acoes = fs.readFileSync(path.join(RAIZ, 'managers/StaffLearnerActions.js'), 'utf8');
+        assert.ok(/EXIGEM_PERMISSAO\s*=\s*Actions\.CATALOGO\.slice\(\)/.test(src),
+            'a lista de ações que exigem permissão sumiu');
+        assert.ok(/'RESPONDER_CANAL'/.test(acoes),
+            'RESPONDER_CANAL não está no catálogo de ações protegidas — ' +
+            'qualquer membro do canal de aprendizado manda o bot postar em outro canal');
     });
 
     await teste('[B24] RESPONDER_CANAL valida a guild do canal', () => {
-        const src = fs.readFileSync(path.join(RAIZ, 'managers/StaffLearner.js'), 'utf8');
+        const src = fs.readFileSync(path.join(RAIZ, 'managers/StaffLearnerActions.js'), 'utf8');
         const bloco = blocoCase(src, 'RESPONDER_CANAL');
         assert.ok(bloco, 'a ação RESPONDER_CANAL não existe mais');
-        assert.ok(/mainGuild/.test(bloco) && /guildId/.test(bloco),
-            'RESPONDER_CANAL procura o canal no cache global do client e envia — ' +
-            'sem comparar o guildId do canal com a guild principal');
+        assert.ok(/canalPorId\(alvo\)/.test(bloco) && /assertAlvoSeguro/.test(src),
+            'RESPONDER_CANAL precisa validar o guild do canal no servidor alvo');
     });
 
     // ================================================================

@@ -100,7 +100,7 @@ async function teste(nome, fn) {
         const chamadas = [
             ['events/interactionCreate.js', /closeTicket\([^)]*motivo\)/],
             ['commands/ticket/close.js', /closeTicket\([^)]*motivo\)/],
-            ['managers/StaffLearner.js', /closeTicket\([^)]*'[^']+'\s*\)/],
+            ['managers/StaffLearnerActions.js', /closeTicket\([^)]*'[^']+'\s*\)/],
         ];
         for (const [arquivo, regex] of chamadas) {
             const src = ler(arquivo);

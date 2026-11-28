@@ -1,19 +1,32 @@
 /**
- * Ações em linguagem natural do canal de aprendizado (#⚙️・dev).
+ * StaffLearner — escopo rígido, catálogo ampliado e resposta em embed.
  *
- * Cobre o parser ACAO/ALVO/VALOR, o mapa de nomes -> chaves do /adm e as
- * quatro ações novas (ativar/desligar função, criar ticket e criar canal),
- * sempre com a mesma checagem de permissão de staff.
+ * Toda ação mira apenas o servidor alvo. Nenhuma pode tocar o servidor de
+ * staff (origem dos pedidos). A resposta é sempre um embed escrito pelo
+ * modelo: sem emojis, sem texto fixo e com cor gerada.
  *
  *   node tests/staff-learner-acoes.test.js
  */
 const assert = require('assert');
+const fs = require('fs');
+const os = require('os');
 const path = require('path');
 
+const TMP = path.join(os.tmpdir(), 'staffLearner-teste-' + process.pid + '.json');
+const TMP_ACOES = path.join(os.tmpdir(), 'staffLearnerAcoes-teste-' + process.pid + '.json');
+process.env.STAFFLEARNER_CONFIG_FILE = TMP;
+process.env.STAFFLEARNER_ACTIONS_FILE = TMP_ACOES;
 process.env.LOG_FILE = process.env.LOG_FILE || 'teste.log';
+
 const RAIZ = path.join(__dirname, '..');
 const SL = require(path.join(RAIZ, 'managers/StaffLearner'));
+const Actions = require(path.join(RAIZ, 'managers/StaffLearnerActions'));
+const store = require(path.join(RAIZ, 'utils/staffLearnerStore'));
 const Features = require(path.join(RAIZ, 'managers/FeatureRegistry'));
+const db = require(path.join(RAIZ, 'database/db'));
+
+const ALVO = '928614664840052757';
+const BLOQUEADO = '1519076712413925416';
 
 let passou = 0, falhou = 0;
 async function teste(nome, fn) {
@@ -25,100 +38,138 @@ async function teste(nome, fn) {
     }
 }
 
+function configurarTmp() {
+    fs.writeFileSync(TMP, JSON.stringify({ guildAlvo: ALVO, bloqueados: [BLOQUEADO], cooldownMs: 0, execucoes: {} }));
+    fs.writeFileSync(TMP_ACOES, JSON.stringify({ registros: [] }));
+}
+
 (async () => {
+    try {
+        configurarTmp();
 
-    await teste('parser reconhece ACAO / ALVO / VALOR em qualquer ordem', () => {
-        const r = SL.parseAcao('Ok!\nACAO: DESLIGAR_FUNCAO\nALVO: punicao automatica\nVALOR: temporario');
-        assert.deepStrictEqual(r, {
-            acao: 'DESLIGAR_FUNCAO', alvo: 'punicao automatica', valor: 'temporario'
+        await teste('alvo é fixo e o servidor de staff está bloqueado', () => {
+            assert.strictEqual(SL.GUILD_ALVO, ALVO);
+            assert.ok(SL.BLOQUEADOS.includes(BLOQUEADO));
+            assert.ok(!SL.BLOQUEADOS.includes(SL.GUILD_ALVO));
         });
-        assert.strictEqual(SL.parseAcao('resposta normal sem acao'), null);
-        assert.strictEqual(SL.parseAcao(null), null);
-    });
 
-    await teste('nomes em linguagem natural viram chaves do /adm', () => {
-        assert.strictEqual(SL.resolverChave('filtro de palavras'), 'filtro_palavras');
-        assert.strictEqual(SL.resolverChave('Punição Automática'), 'punicao_auto');
-        assert.strictEqual(SL.resolverChave('anti raid'), 'anti_raid');
-        assert.strictEqual(SL.resolverChave('canal de aprendizado'), 'canal_estudo');
-        assert.strictEqual(SL.resolverChave('ia_moderacao'), 'ia_moderacao');
-        assert.strictEqual(SL.resolverChave('coisa que nao existe'), null);
-    });
+        await teste('parser lê ACAO / ALVO / VALOR / RESPOSTA / COR', () => {
+            const r = SL.parseAcao('ACAO: DESLIGAR_FUNCAO\nALVO: punicao automatica\nVALOR: teste\nRESPOSTA: A punição automática foi desativada.\nCOR: #2F6FEB');
+            assert.strictEqual(r.acao, 'DESLIGAR_FUNCAO');
+            assert.strictEqual(r.alvo, 'punicao automatica');
+            assert.strictEqual(r.resposta, 'A punição automática foi desativada.');
+            assert.strictEqual(r.cor, '#2F6FEB');
+            assert.strictEqual(SL.parseAcao(null), null);
+        });
 
-    await teste('todas as ações com efeito externo exigem staff', () => {
-        for (const acao of [
-            'FECHAR_TICKET', 'MUTAR', 'BANIR', 'LIMPAR', 'RESPONDER_CANAL',
-            'ATIVAR_FUNCAO', 'DESLIGAR_FUNCAO', 'CRIAR_TICKET', 'CRIAR_CANAL'
-        ]) {
-            assert.ok(SL.EXIGEM_PERMISSAO.includes(acao), `${acao} ficou sem checagem de permissão`);
-        }
-    });
+        await teste('resolverChave aceita apelidos e chaves exatas', () => {
+            assert.strictEqual(SL.resolverChave('Punição Automática'), 'punicao_auto');
+            assert.strictEqual(SL.resolverChave('filtro de palavras'), 'filtro_palavras');
+            assert.strictEqual(SL.resolverChave('ia_moderacao'), 'ia_moderacao');
+            assert.strictEqual(SL.resolverChave('coisa inexistente'), null);
+        });
 
-    await teste('DESLIGAR_FUNCAO chama Features.set com false', async () => {
-        const original = Features.set;
-        let visto = null;
-        Features.set = async (chave, guild, valor, autor) => {
-            visto = { chave, guild, valor, autor };
-            return { ok: true, valor };
-        };
-        const msg = {
-            author: { id: 'dono', tag: 'dono#0001' },
-            channel: { id: SL.LEARN_CHANNEL },
-            reply: async () => {},
-            member: { permissions: { has: () => true }, roles: { cache: { has: () => true } } }
-        };
-        try {
-            const out = await SL.executeAnyAction(
-                'ACAO: DESLIGAR_FUNCAO\nALVO: punicao automatica\nVALOR: teste',
-                msg, 'g1', { staffRoleId: 'r1' });
-            assert.deepStrictEqual(visto, {
-                chave: 'punicao_auto', guild: 'g1', valor: false, autor: 'dono#0001'
-            });
-            assert.ok(out.includes('DESLIGADA'), out);
-        } finally {
-            Features.set = original;
-        }
-    });
+        await teste('embed vem sem emoji e com cor escolhida', () => {
+            const e = SL.buildEmbed('🔴 DESLIGADA: punição automática 🎉', '#2f6feb');
+            assert.ok(!/[\p{Extended_Pictographic}]/u.test(e.data.description), e.data.description);
+            assert.strictEqual(e.data.color, 0x2f6feb);
+            const semCor = SL.buildEmbed('texto', 'laranja');
+            assert.strictEqual(semCor.data.color, 0x808080);
+        });
 
-    await teste('ATIVAR_FUNCAO chama Features.set com true', async () => {
-        const original = Features.set;
-        let visto = null;
-        Features.set = async (chave, guild, valor) => { visto = { chave, valor }; return { ok: true, valor }; };
-        const msg = {
-            author: { id: 'dono', tag: 'dono#0001' },
-            channel: { id: SL.LEARN_CHANNEL },
-            reply: async () => {},
-            member: { permissions: { has: () => true }, roles: { cache: { has: () => true } } }
-        };
-        try {
-            const out = await SL.executeAnyAction(
-                'ACAO: ATIVAR_FUNCAO\nALVO: filtro de palavras', msg, 'g1', { staffRoleId: 'r1' });
-            assert.deepStrictEqual(visto, { chave: 'filtro_palavras', valor: true });
-            assert.ok(out.includes('LIGADA'), out);
-        } finally {
-            Features.set = original;
-        }
-    });
+        await teste('assertAlvoSeguro barra o servidor de staff', () => {
+            assert.ok(Actions.assertAlvoSeguro({ guildId: BLOQUEADO }));
+            assert.ok(Actions.assertAlvoSeguro({ guildId: 'outro-servidor' }));
+            assert.strictEqual(Actions.assertAlvoSeguro({ guildId: ALVO }), null);
+            global.client = { channels: { cache: new Map([['c-admin', { id: 'c-admin', guildId: BLOQUEADO }]]) } };
+            assert.ok(Actions.assertAlvoSeguro({ channelId: 'c-admin' }));
+        });
 
-    await teste('sem staff, ação nova é recusada', async () => {
-        const original = Features.set;
-        let chamou = false;
-        Features.set = async () => { chamou = true; return { ok: true }; };
-        const msg = {
-            author: { id: 'membro', tag: 'membro#0001' },
-            channel: { id: SL.LEARN_CHANNEL },
-            reply: async () => {},
-            member: { permissions: { has: () => false }, roles: { cache: { has: () => false } } }
-        };
-        try {
-            const out = await SL.executeAnyAction(
-                'ACAO: CRIAR_CANAL\nALVO: teste', msg, 'g1', { staffRoleId: 'r1' });
-            assert.ok(out.includes('Sem permissão'), out);
-            assert.strictEqual(chamou, false);
-        } finally {
-            Features.set = original;
-        }
-    });
+        await teste('ATIVAR/DESLIGAR_FUNCAO recusam chave global', async () => {
+            const original = db.getConnection;
+            db.getConnection = async () => ({});
+            try {
+                const r = await Actions.executar('DESLIGAR_FUNCAO', {
+                    guildAlvo: ALVO, alvo: 'manutencao', valor: '',
+                    autor: { id: 'dono', tag: 'dono#1' },
+                    resolverChave: (t) => SL.resolverChave(t)
+                });
+                assert.strictEqual(r.sucesso, false);
+                assert.ok(r.erro.includes('global'), r.erro);
+            } finally { db.getConnection = original; }
+        });
+
+        await teste('DESLIGAR_FUNCAO altera somente o servidor alvo', async () => {
+            const original = db.getConnection;
+            const setOriginal = Features.set;
+            let visto = null;
+            db.getConnection = async () => ({});
+            Features.set = async (chave, guild, valor) => { visto = { chave, guild, valor }; return { ok: true, valor }; };
+            try {
+                const r = await Actions.executar('DESLIGAR_FUNCAO', {
+                    guildAlvo: ALVO, alvo: 'punicao automatica',
+                    autor: { id: 'dono', tag: 'dono#1' },
+                    resolverChave: (t) => SL.resolverChave(t)
+                });
+                assert.strictEqual(r.sucesso, true);
+                assert.deepStrictEqual(visto, { chave: 'punicao_auto', guild: ALVO, valor: false });
+                assert.strictEqual(r.detalhe.chave, 'punicao_auto');
+                assert.ok(!r.detalhe.texto, 'ação não pode devolver texto para o usuário');
+            } finally { db.getConnection = original; Features.set = setOriginal; }
+        });
+
+        await teste('permissão é validada no servidor alvo, não no canal', async () => {
+            const cliente = global.client;
+            const membroSemCargo = { roles: { cache: { has: () => false } }, permissions: { has: () => false } };
+            const membroComCargo = { roles: { cache: { has: () => true } }, permissions: { has: () => false } };
+            const guildCache = new Map([[ALVO, { members: { fetch: async () => membroSemCargo } }]]);
+            global.client = { guilds: { cache: guildCache } };
+            try {
+                const ok = await SL.canModerateNoAlvo({
+                    author: { id: 'staff' }, member: { roles: { cache: { has: () => true } } }
+                }, { staffRoleId: 'r1' });
+                assert.strictEqual(ok, false, 'cargo na origem não conta; o alvo não tem o cargo');
+                guildCache.set(ALVO, { members: { fetch: async () => membroComCargo } });
+                const ok2 = await SL.canModerateNoAlvo({ author: { id: 'staff' } }, { staffRoleId: 'r1' });
+                assert.strictEqual(ok2, true, 'cargo no servidor alvo autoriza');
+            } finally { global.client = cliente; }
+        });
+
+        await teste('cooldown e auditoria funcionam', async () => {
+            configurarTmp();
+            fs.writeFileSync(TMP, JSON.stringify({
+                guildAlvo: ALVO, bloqueados: [BLOQUEADO], cooldownMs: 5000,
+                execucoes: { u1: Date.now() }
+            }));
+            assert.strictEqual(store.podeExecutar('u1'), false);
+            assert.strictEqual(store.podeExecutar('u2'), true);
+            store.registrarAcao({ autorId: 'u2', pedido: 'teste', acao: 'DESLIGAR_FUNCAO', sucesso: true });
+            assert.strictEqual(store.ultimasAcoes(1).length, 1);
+            configurarTmp();
+        });
+
+        await teste('DESFAZER_ULTIMA desfaz a última mudança', async () => {
+            Actions._desfazer = [];
+            let desfez = false;
+            Actions.registrarDesfazer(async () => { desfez = true; });
+            const original = db.getConnection;
+            db.getConnection = async () => ({});
+            try {
+                const r = await Actions.executar('DESFAZER_ULTIMA', { guildAlvo: ALVO });
+                assert.strictEqual(r.sucesso, true);
+                assert.strictEqual(desfez, true);
+            } finally { db.getConnection = original; }
+        });
+
+        await teste('todas as ações com efeito externo exigem permissão', () => {
+            for (const acao of Actions.CATALOGO) {
+                assert.ok(SL.EXIGEM_PERMISSAO.includes(acao), `${acao} sem checagem de permissão`);
+            }
+        });
+    } finally {
+        try { fs.unlinkSync(TMP); } catch (e) {}
+        try { fs.unlinkSync(TMP_ACOES); } catch (e) {}
+    }
 
     console.log(`\n  ${passou} passaram, ${falhou} falharam`);
     process.exit(falhou ? 1 : 0);

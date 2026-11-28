@@ -275,6 +275,13 @@ module.exports = {
     MODERATION_AI_HOURLY_LIMIT: Math.max(1, parseInt(process.env.MODERATION_AI_HOURLY_LIMIT) || 200),
     MODERATION_HISTORY_MESSAGES: Math.max(0, Math.min(10, parseInt(process.env.MODERATION_HISTORY_MESSAGES) || 5)),
     MODERATION_CONCURRENCY: Math.max(1, parseInt(process.env.MODERATION_CONCURRENCY) || 4),
+
+    // Canal dev (entrada dos pedidos): toda ação mira SOMENTE este guild.
+    // O servidor de staff é apenas origem da mensagem, nunca alvo.
+    STAFFLEARNER_GUILD_ID: (process.env.STAFFLEARNER_GUILD_ID || '928614664840052757').trim(),
+    STAFFLEARNER_BLOCKED_GUILDS: (process.env.STAFFLEARNER_BLOCKED_GUILDS || '1519076712413925416')
+        .split(',').map(s => s.trim()).filter(Boolean),
+    STAFFLEARNER_COOLDOWN_MS: Math.max(0, parseInt(process.env.STAFFLEARNER_COOLDOWN_MS) || 3000),
     MODERATION_IMAGE_CHECK: String(process.env.MODERATION_IMAGE_CHECK ?? 'true').toLowerCase() !== 'false',
     MODERATION_MIN_SEVERITY: process.env.MODERATION_MIN_SEVERITY || 'medium',
     MODERATION_TIMEOUT_MS: parseInt(process.env.MODERATION_TIMEOUT_MS) || 30000,
