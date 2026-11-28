@@ -69,6 +69,18 @@ function configurarTmp() {
             assert.strictEqual(SL.resolverChave('coisa inexistente'), null);
         });
 
+        await teste('pedido natural é inferido quando a IA responde NENHUMA', () => {
+            // Caso real 28/11: "desligue a punição automática" voltou como
+            // ACAO: NENHUMA com o ALVO correto e pedido de especificação.
+            assert.deepStrictEqual(
+                SL.inferirAcao('desligue a punição automatica', 'punição automática'),
+                { acao: 'DESLIGAR_FUNCAO', alvo: 'punicao_auto' });
+            assert.deepStrictEqual(
+                SL.inferirAcao('ative o anti spam', 'anti spam'),
+                { acao: 'ATIVAR_FUNCAO', alvo: 'anti_spam' });
+            assert.strictEqual(SL.inferirAcao('olá, tudo bem?', ''), null);
+        });
+
         await teste('embed vem sem emoji e com cor escolhida', () => {
             const e = SL.buildEmbed('🔴 DESLIGADA: punição automática 🎉', '#2f6feb');
             assert.ok(!/[\p{Extended_Pictographic}]/u.test(e.data.description), e.data.description);

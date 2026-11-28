@@ -124,6 +124,17 @@ REGRAS ABSOLUTAS:
 AÇÕES DISPONÍVEIS:
 ${catalogo}
 
+COMO MAPEAR O PEDIDO (use SEMPRE uma destas ações, nunca ACAO: NENHUMA quando o pedido pedir algo):
+- "desligue / desative / desabilite / pare / tire <função>" -> DESLIGAR_FUNCAO, ALVO = nome da função
+- "ligue / ative / habilite / volte com <função>" -> ATIVAR_FUNCAO, ALVO = nome da função
+- "bane / expulse / mute / silencie / adicione aviso <usuario>" -> BANIR / EXPULSAR / MUTAR / DAR_AVISO
+- "crie um canal / ticket / cargo / tarefa" -> CRIAR_CANAL / CRIAR_TICKET / CRIAR_CARGO / ADICIONAR_PENDENCIA
+- "apague / limpe mensagens" -> LIMPAR
+- "quero ver / liste / quantos" -> STATUS / LISTAR_CANAIS / LISTAR_CARGOS / VER_WARNINGS / LISTAR_FEATURES
+- "desfazer / voltar atrás" -> DESFAZER_ULTIMA
+
+Se o pedido já traz o nome da função (ex.: "punição automática"), USE esse nome no ALVO. NUNCA responda pedindo para especificar: o nome já foi dado.
+
 Responda SEMPRE neste formato:
 ACAO: NOME_DA_ACAO ou NENHUMA
 ALVO: id, nome ou dados necessarios
@@ -132,6 +143,25 @@ RESPOSTA: frase curta, natural e diferente, sem emojis
 COR: #RRGGBB combinando com o resultado
 
 Se não for uma ação, use ACAO: NENHUMA e escreva a resposta normal em RESPOSTA.`;
+    }
+
+    /**
+     * Rede de segurança: se a IA marcou NENHUMA mas o pedido claramente pede
+     * para ligar/desligar uma função cujo nome aparece, executamos de todo
+     * forma. Medido em 28/11: "desligue a punição automática" voltou como
+     * NENHUMA com ALVO correto e resposta pedindo especificação.
+     */
+    static inferirAcao(msg, alvo) {
+        const texto = String(msg || '');
+        const chave = this.resolverChave(alvo) || this.resolverChave(texto);
+        if (!chave) return null;
+        if (/deslig|desativ|desabilit|inativ|parar|tirar|remover a fun/i.test(texto)) {
+            return { acao: 'DESLIGAR_FUNCAO', alvo: chave };
+        }
+        if (/ativ|habilit|liga|ligue|volt(ar)? com|acender/i.test(texto)) {
+            return { acao: 'ATIVAR_FUNCAO', alvo: chave };
+        }
+        return null;
     }
 
     /** Segunda chamada curta para gerar o texto quando a principal não trouxe. */
@@ -177,8 +207,21 @@ COR: <#RRGGBB>`;
                            { role: 'user', content: msg }],
                 temperature: 0.4, max_tokens: 500
             });
-            const parsed = this.parseAcao(respostaIA);
-            const acao = parsed?.acao || 'NENHUMA';
+            const parsed = this.parseAcao(respostaIA)
+                || { acao: 'NENHUMA', alvo: '', valor: '', resposta: '', cor: '' };
+            let acao = parsed.acao || 'NENHUMA';
+            let textoInferido = false;
+            if (acao === 'NENHUMA') {
+                const inferida = this.inferirAcao(msg, parsed.alvo);
+                if (inferida) {
+                    acao = inferida.acao;
+                    parsed.alvo = inferida.alvo;
+                    // A IA principal escreveu um texto para NENHUMA ação;
+                    // ele não pode ser reaproveitado depois que inferimos
+                    // a ação real.
+                    textoInferido = true;
+                }
+            }
             const simular = /\b(simular|sem executar|apenas teste|so teste)\b/i.test(msg);
             let resultado = { sucesso: true, detalhe: { simulado: true } };
             let recusado = null;
@@ -220,7 +263,7 @@ COR: <#RRGGBB>`;
             // caso contrário pede um texto novo já com o resultado real.
             let texto = parsed?.resposta || '';
             let cor = parsed?.cor || '';
-            if (acao !== 'NENHUMA' && (recusado || !resultado.sucesso || !texto)) {
+            if (acao !== 'NENHUMA' && (recusado || !resultado.sucesso || !texto || textoInferido)) {
                 const gerado = await this.textoDaIA(msg, parsed, {
                     ...resultado, recusado, acao
                 });
