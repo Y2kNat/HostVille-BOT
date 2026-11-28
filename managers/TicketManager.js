@@ -13,6 +13,35 @@ const activeSessions = new Map();
 // o override existe para os testes: nenhum teste deve tocar no registro real
 const TICKET_CHANNELS_FILE = process.env.TICKET_CHANNELS_FILE
     || path.join(__dirname, '..', 'data', 'ticketChannels.json');
+// Contador MONOTONAMENTE CRESCENTE. Fica FORA do registro de canais:
+// apagar o ticket (ou o arquivo de canais) NÃO pode zerar a numeração —
+// era exatamente o bug "sempre em #0001" de 28/11.
+const TICKET_COUNTER_FILE = process.env.TICKET_COUNTER_FILE
+    || path.join(__dirname, '..', 'data', 'ticketCounter.json');
+
+function loadTicketCounter() {
+    try {
+        if (!fs.existsSync(TICKET_COUNTER_FILE)) return 0;
+        const dados = JSON.parse(fs.readFileSync(TICKET_COUNTER_FILE, 'utf8'));
+        const n = parseInt(dados && dados.ultimo, 10);
+        return Number.isFinite(n) && n > 0 ? n : 0;
+    } catch (e) {
+        console.error('❌ Erro ao ler contador de tickets:', e.message);
+        return 0;
+    }
+}
+
+function saveTicketCounter(ultimo) {
+    try {
+        const dir = path.dirname(TICKET_COUNTER_FILE);
+        if (!fs.existsSync(dir)) fs.mkdirSync(dir, { recursive: true });
+        const tmp = TICKET_COUNTER_FILE + '.tmp-' + process.pid;
+        fs.writeFileSync(tmp, JSON.stringify({ ultimo: parseInt(ultimo, 10) || 0 }));
+        fs.renameSync(tmp, TICKET_COUNTER_FILE);
+    } catch (e) {
+        console.error('❌ Erro ao salvar contador de tickets:', e.message);
+    }
+}
 
 function loadTicketChannels() {
     try {
@@ -225,8 +254,11 @@ class TicketManager {
             closedAt: null
         };
         saveTicketChannels(channels);
-        // o arquivo passou a ser a fonte da numeração: libera a reserva
-        // para ela não virar um número fantasma que empurra a contagem
+        // Só aqui o número vira definitivo: grava o contador crescente
+        // e libera a reserva em memória.
+        const ultimo = loadTicketCounter();
+        const numero = parseInt(data.number, 10);
+        if (Number.isFinite(numero) && numero > ultimo) saveTicketCounter(numero);
         this.releaseTicketNumber(data.number);
     }
 
@@ -249,14 +281,14 @@ class TicketManager {
     }
 
     // ============================================================
-    // NUMERAÇÃO DOS TICKETS
+    // NUMERAÇÃO DOS TICKETS — contagem crescente, nunca volta
     //
-    // A contagem mora em data/ticketChannels.json, e a entrada do ticket
-    // é REMOVIDA quando o canal é apagado. Efeito: apagar o ticket #0027
-    // libera o 27, e apagar todos os tickets volta a contagem para #0001.
+    // O último número usado mora em data/ticketCounter.json. O registro
+    // de canais (ticketChannels.json) serve só para saber quais canais
+    // existem: apagar um ticket NÃO devolve o número ao contador.
     //
-    // Antes o número vivia no Mongo (doc TICKET_COUNTER), que só cresce —
-    // por isso a contagem só subia e nunca voltava.
+    // Antes a numeração vinha do maior número dos canais abertos, então
+    // fechar/apagar tickets fazia a contagem voltar sempre para #0001.
     // ============================================================
 
     /**
@@ -286,7 +318,12 @@ class TicketManager {
      * tickets abertos no mesmo instante nunca recebem o mesmo número.
      */
     static nextTicketNumber() {
-        let max = this._maxNumberInFile();
+        // O contador persistido é a fonte da verdade. O maior número dos
+        // canais abertos entra só como migração de uma instalação antiga
+        // que ainda não tem ticketCounter.json.
+        const maxArquivo = this._maxNumberInFile();
+        let max = loadTicketCounter();
+        if (maxArquivo > max) max = maxArquivo;
         for (const n of this._reservados) if (n > max) max = n;
 
         const proximo = max === 0 ? 1 : max + 1;
@@ -294,7 +331,7 @@ class TicketManager {
         return proximo;
     }
 
-    /** Libera a reserva: o número já está no arquivo, que passa a valer. */
+    /** Libera uma reserva que NÃO virou ticket (erro ao criar o canal). */
     static releaseTicketNumber(number) {
         this._reservados.delete(parseInt(number, 10));
     }
@@ -308,8 +345,8 @@ class TicketManager {
     }
 
     /**
-     * Apaga o registro do ticket. Usado quando o canal não existe mais:
-     * é o que devolve o número para o contador.
+     * Apaga o registro do ticket quando o canal não existe mais.
+     * NÃO devolve o número: ticketCounter.json só cresce.
      */
     static async removeTicketChannel(channelId) {
         const channels = loadTicketChannels();
@@ -317,7 +354,6 @@ class TicketManager {
         if (!reg) return false;
         delete channels[channelId];
         saveTicketChannels(channels);
-        this.releaseTicketNumber(reg.number);
         return true;
     }
 

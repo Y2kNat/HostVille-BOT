@@ -1,9 +1,12 @@
 /**
  * Testes da numeração de tickets.
  *
- * A contagem mora em data/ticketChannels.json (não no Mongo): apagar o
- * ticket libera o número e o próximo reaproveita a numeração. Estes testes
- * rodam contra um arquivo temporário — o registro real nunca é tocado.
+ * A contagem é CRESCENTE e mora em data/ticketCounter.json, separada do
+ * registro de canais (ticketChannels.json). Apagar o ticket — ou apagar
+ * todos os canais — NÃO devolve número nem zera a contagem.
+ *
+ * Estes testes rodam contra arquivos temporários: o registro real nunca
+ * é tocado.
  *
  *   node tests/numeracao-ticket.test.js
  */
@@ -13,20 +16,22 @@ const os = require('os');
 const path = require('path');
 
 const TMP = path.join(os.tmpdir(), 'ticketChannels-teste-' + process.pid + '.json');
+const TMP_COUNTER = path.join(os.tmpdir(), 'ticketCounter-teste-' + process.pid + '.json');
 process.env.TICKET_CHANNELS_FILE = TMP;
+process.env.TICKET_COUNTER_FILE = TMP_COUNTER;
 
 const RAIZ = path.join(__dirname, '..');
 
-// Log separado do bot (ver utils/logger.js: LOG_FILE). Sem isto as linhas
-// de teste caem no logs/bot-*.log junto com as do bot rodando, e o
-// diagnostico fica impossivel: nao da para saber qual processo escreveu.
+// Log separado do bot (ver utils/logger.js: LOG_FILE). Sem isto as linhas de
+// teste caem no logs/bot-*.log junto com as do bot rodando.
 process.env.LOG_FILE = process.env.LOG_FILE || 'teste.log';
 
-function gravar(obj) {
-    fs.writeFileSync(TMP, JSON.stringify(obj, null, 2));
-}
-function carregar() {
-    return JSON.parse(fs.readFileSync(TMP, 'utf8'));
+function gravar(obj) { fs.writeFileSync(TMP, JSON.stringify(obj, null, 2)); }
+function carregar() { return JSON.parse(fs.readFileSync(TMP, 'utf8')); }
+function zerarContador() { fs.writeFileSync(TMP_COUNTER, JSON.stringify({ ultimo: 0 })); }
+function contador() {
+    try { return JSON.parse(fs.readFileSync(TMP_COUNTER, 'utf8')).ultimo; }
+    catch (e) { return null; }
 }
 function recarregar() {
     for (const k of Object.keys(require.cache)) {
@@ -47,27 +52,25 @@ async function teste(nome, fn) {
 
 (async () => {
     try {
-        // 1) arquivo vazio -> comeca no 1
-        await teste('arquivo vazio comeca no #0001', async () => {
-            gravar({});
+        await teste('arquivo vazio começa no #0001', async () => {
+            gravar({}); zerarContador();
             const TM = recarregar();
             assert.strictEqual(TM.nextTicketNumber(), 1);
             assert.strictEqual(TM.nextTicketNumber(), 2);
         });
 
-        // 2) comeca DEPOIS do maior numero do arquivo
-        await teste('comeca depois do maior numero registrado', async () => {
+        await teste('começa depois do maior numero registrado', async () => {
             gravar({
                 c1: { status: 'ativo', category: 'suporte', number: 27 },
                 c2: { status: 'ativo', category: 'duvidas', number: 5 },
             });
+            zerarContador();
             const TM = recarregar();
             assert.strictEqual(TM.nextTicketNumber(), 28);
         });
 
-        // 3) dois tickets no mesmo instante nao recebem o mesmo numero
         await teste('duas alocacoes seguidas nunca colidem', async () => {
-            gravar({ c1: { status: 'ativo', number: 10 } });
+            gravar({ c1: { status: 'ativo', number: 10 } }); zerarContador();
             const TM = recarregar();
             const a = TM.nextTicketNumber();
             const b = TM.nextTicketNumber();
@@ -75,9 +78,8 @@ async function teste(nome, fn) {
             assert.strictEqual(b, a + 1);
         });
 
-        // 4) apagar o ticket libera o numero (o pedido principal)
-        await teste('apagar o ticket libera o numero para o proximo', async () => {
-            gravar({});
+        await teste('apagar o ticket NAO devolve o numero', async () => {
+            gravar({}); zerarContador();
             const TM = recarregar();
             const n1 = TM.nextTicketNumber();   // 1
             TM.registerTicketChannel('c1', { category: 'suporte', number: n1, guildId: 'g', userId: 'u', createdAt: 1 });
@@ -85,26 +87,25 @@ async function teste(nome, fn) {
             TM.registerTicketChannel('c2', { category: 'suporte', number: n2, guildId: 'g', userId: 'u', createdAt: 2 });
             assert.strictEqual(carregar()['c2'].number, 2);
 
-            await TM.removeTicketChannel('c2');          // staff apaga o canal
+            await TM.removeTicketChannel('c2');
             assert.strictEqual(carregar()['c2'], undefined, 'a entrada deveria sumir do arquivo');
-            assert.strictEqual(TM.nextTicketNumber(), 2, 'o 2 deveria ter sido liberado');
+            assert.strictEqual(TM.nextTicketNumber(), 3, 'o #2 NÃO pode ser reaproveitado');
         });
 
-        // 5) apagar o arquivo inteiro zera a contagem
-        await teste('apagar o registro zera a contagem', async () => {
-            gravar({});
+        await teste('apagar o registro de canais NAO zera a contagem', async () => {
+            gravar({}); zerarContador();
             const TM = recarregar();
-            TM.nextTicketNumber();
-            TM.nextTicketNumber();
-            TM.nextTicketNumber(); // chegou em 4
-            gravar({});             // "apaguei o arquivo"
+            for (let i = 0; i < 3; i++) {
+                const n = TM.nextTicketNumber();
+                TM.registerTicketChannel('c' + i, { category: 'suporte', number: n, guildId: 'g', userId: 'u', createdAt: i });
+            }
+            gravar({});             // "apaguei todos os tickets"
             const TM2 = recarregar();
-            assert.strictEqual(TM2.nextTicketNumber(), 1, 'deveria voltar ao #0001');
+            assert.strictEqual(TM2.nextTicketNumber(), 4, 'a contagem tem que continuar crescente');
         });
 
-        // 6) ticket antigo aberto NAO e renumerado (evita colisao entre vivos)
-        await teste('apagar ticket antigo nao repete numero de ticket aberto', async () => {
-            gravar({});
+        await teste('ticket antigo aberto nunca e renumerado', async () => {
+            gravar({}); zerarContador();
             const TM = recarregar();
             const a = TM.nextTicketNumber(); // 1 (fica aberto)
             const b = TM.nextTicketNumber(); // 2 (sera apagado)
@@ -112,20 +113,28 @@ async function teste(nome, fn) {
             TM.registerTicketChannel('cB', { category: 'suporte', number: b, guildId: 'g', userId: 'u', createdAt: 2 });
             await TM.removeTicketChannel('cB');
             const c = TM.nextTicketNumber();
-            // o #2 foi liberado e volta a ser usado (é o objetivo), mas o
-            // ticket que continua aberto jamais pode ser reatribuído
             assert.notStrictEqual(c, a, `o ticket aberto #${a} nao pode ser reatribuido (veio ${c})`);
             assert.strictEqual(carregar()['cA'].number, a, 'o registro do ticket aberto foi alterado');
         });
 
-        // 7) removeTicketChannel devolve false para canal desconhecido
         await teste('remover canal desconhecido nao quebra nada', async () => {
-            gravar({});
+            gravar({}); zerarContador();
             const TM = recarregar();
             assert.strictEqual(await TM.removeTicketChannel('nao-existe'), false);
         });
 
-        // 8) a numeracao nao depende mais do Mongo
+        await teste('contador fica em arquivo proprio e sobrevive ao reload', () => {
+            gravar({}); zerarContador();
+            const TM = recarregar();
+            const n = TM.nextTicketNumber();
+            TM.registerTicketChannel('cx', { category: 'suporte', number: n, guildId: 'g', userId: 'u', createdAt: 1 });
+            assert.strictEqual(contador(), 1, 'ticketCounter.json deveria guardar o ultimo numero');
+            gravar({});
+            const TM2 = recarregar();
+            assert.strictEqual(TM2.nextTicketNumber(), 2);
+            assert.strictEqual(contador(), 1);
+        });
+
         await teste('nenhum caminho de criacao usa o contador do Mongo', () => {
             const src = fs.readFileSync(path.join(RAIZ, 'managers/TicketManager.js'), 'utf8');
             assert.ok(!/incrementTicketCounter\(\)/.test(src), 'ainda ha chamada ao contador do Mongo');
@@ -135,6 +144,7 @@ async function teste(nome, fn) {
         });
     } finally {
         try { fs.unlinkSync(TMP); } catch (e) {}
+        try { fs.unlinkSync(TMP_COUNTER); } catch (e) {}
     }
 
     console.log(`\n  ${passou} passaram, ${falhou} falharam`);
