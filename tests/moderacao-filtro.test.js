@@ -790,6 +790,9 @@ function nenhumFlag(casos) {
             'Não sou tão burra assim não',
             'Eu não sou burra duhr',
             'Marrapais, posso parecer trouxa mas cair no golpe 2 vezes é loucura',
+            // Escrita em tempo real durante o teste vivo de 28/11: o termo
+            // "burro" estava em TARGET_RE e fechava o gate sozinho.
+            'meu irmão falou que eu sou um burro por ter esquecido o documento',
         ]);
     });
 

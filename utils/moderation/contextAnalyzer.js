@@ -76,6 +76,13 @@ const MARKER_RE = new RegExp('(^|[^\\p{L}\\p{N}])(' + rules.aggressionMarkers.ma
 // decide por alvo de pessoa, e 'some de mim' / 'fica comigo' têm alvo sem
 // pronome possessivo.
 const TARGET_RE = /\b(vc|voce|voces|vcs|tu|seu|seua|seus|suas|ele|ela|eles|elas|aquele|aquela|aqueles|aquelas|fulano|otario|otaria|idiota|burro|mentira|inutil|fraco|mim|contigo|conosco)\b/iu;
+// TARGET_RE inclui os PRÓPRIOS termos do dicionário (burro, idiota,
+// otario...) para calibrar peso. Isso é útil para o score, mas ERRADO como
+// gate de "há uma pessoa sendo atacada": em "meu irmão falou que eu sou um
+// burro" o `burro` fechava o gate e a auto-referência não era suprimida
+// (medido no teste em tempo real, 28/11). Para o gate usamos só pronomes
+// e possessivos — evidência real de alvo, nunca o insulto em si.
+const ALVO_PESSOA_RE = /\b(vc|voce|voces|vcs|tu|seu|seua|seus|suas|ele|ela|eles|elas|aquele|aquela|aqueles|aquelas|fulano|mim|contigo|conosco)\b/iu;
 
 // BUG 3: "seu"/"sua" estão em aggressionMarkers E em TARGET_RE, e é essa
 // duplicidade que produz o falso positivo.
@@ -223,7 +230,7 @@ function analyze(original, normalized) {
     // carro — o "seu" cancela a whitelist inteira. O mesmo vale para
     // "roblox é mt lixo": sem alvo, a construção de reclamação derruba
     // a severidade e a decisão vira needs_review (a IA auxiliar decide).
-    const semAlvoDePessoa = !temPessoaForte && !hasTarget;
+    const semAlvoDePessoa = !temPessoaForte && !ALVO_PESSOA_RE.test(haystack);
     const hasComplaintPattern = hasComplaintPatternRaw && semAlvoDePessoa;
     const isSelfReference = isSelfReferenceRaw && semAlvoDePessoa;
     if (hasComplaintPattern) add('complaint_pattern', -0.40);
