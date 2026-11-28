@@ -66,7 +66,7 @@ const FEATURES = {
     },
     punicao_auto: {
         label: 'Punição automática', group: 'mod', scope: 'guild', default: true,
-        desc: 'Escada de avisos: 10 → timeout 1h, 15 → 6h, 20 → 24h, 25 → 7 dias, 30 → 28 dias. Sem kick nem ban.',
+        desc: 'Escada de avisos: 12 → 15min, 16 → 30min, 20 → 1h, 24 → 3h, 28 → 6h, 32 → 24h. Sem kick nem ban.',
         motivo: 'Desligar só a ESCADA. O aviso continua sendo registrado e mostrado no /warnings.'
     },
     anti_raid: {

@@ -17,8 +17,8 @@ const { sendLog } = require('../utils/realtime');
  *      gravação do aviso depende de rede, o aviso se perde na hora em que o
  *      filtro pegou alguém.
  *   2. O que se perde não é conforto do usuário, é a ESCADA de punição:
- *      mute de 1h → 6h → 24h → 7 dias → 28 dias zera, e quem tinha 19
- *      avisos volta a 0.
+ *      mute de 15min → 30min → 1h → 3h → 6h → 24h (12/16/20/24/28/32
+ *      avisos) — perder o arquivo zeraria a escada de punição.
  *   3. O processo morre o tempo todo (RestartManager chama process.exit(0),
  *      watchdog, low-memory killer do Android) e o ARQUIVO atravessa isso.
  *
@@ -84,75 +84,40 @@ class WarningManager {
      * @param {import('discord.js').GuildMember} member
      * @param {string} guildId
      */
+    // Decisão do dono (28/11): castigos curtos e mais avisos para chegar
+    // neles. A escada antiga (10/15/20/25/30 → 1h/6h/24h/7d/28d) era
+    // punitiva demais para um filtro que ainda pode errar o contexto.
+    // Agora são seis degraus, do mais brando ao mais forte.
+    static ESCADA = [
+        { avisos: 12, ms: 15 * 60 * 1000,        texto: '15 minutos' },
+        { avisos: 16, ms: 30 * 60 * 1000,        texto: '30 minutos' },
+        { avisos: 20, ms: 60 * 60 * 1000,        texto: '1 hora' },
+        { avisos: 24, ms: 3 * 60 * 60 * 1000,    texto: '3 horas' },
+        { avisos: 28, ms: 6 * 60 * 60 * 1000,    texto: '6 horas' },
+        { avisos: 32, ms: 24 * 60 * 60 * 1000,   texto: '24 horas' }
+    ];
+
     static async checkAutoPunishment(member, guildId) {
         const warns = await this.getWarnings(member.id, guildId);
         const n = warns.length;
 
-        if (n >= 30) {
+        // Maior primeiro: um usuário com 32 avisos leva o degrau de 24h,
+        // não o de 3h. `>=` (nunca `===`) preserva os degraus quando a
+        // rajada de avisos pula de um nível para outro.
+        for (const degrau of [...this.ESCADA].reverse()) {
+            if (n < degrau.avisos) continue;
+            const motivo = `${degrau.avisos} avisos - mute automático de ${degrau.texto} (HostVille • BOT)`;
             try {
-                await member.timeout(2419200000, '30 avisos - mute automático de 28 dias (HostVille • BOT)');
-                logInfo(`${member.user.tag} foi silenciado por 28 dias (30 avisos)`);
-                sendLog('🔇 ' + member.user.tag + ' silenciado por 28 dias (30 avisos)', 'warn', 'moderation');
-                return '🔇 Usuário silenciado por 28 dias (30 avisos)';
+                await member.timeout(degrau.ms, motivo);
+                logInfo(`${member.user.tag} foi silenciado por ${degrau.texto} (${degrau.avisos} avisos)`);
+                sendLog(`🔇 ${member.user.tag} silenciado por ${degrau.texto} (${degrau.avisos} avisos)`, 'warn', 'moderation');
+                return `🔇 Usuário silenciado por ${degrau.texto} (${degrau.avisos} avisos)`;
             } catch (err) {
                 logError(`Erro ao aplicar mute: ${err.message}`);
                 sendLog('❌ Erro ao aplicar mute em ' + member.user.tag + ': ' + err.message, 'error', 'system');
+                return null;
             }
-            return null;
         }
-
-        if (n >= 25) {
-            try {
-                await member.timeout(604800000, '25 avisos - mute automático de 7 dias (HostVille • BOT)');
-                logInfo(`${member.user.tag} foi silenciado por 7 dias (25 avisos)`);
-                sendLog('🔇 ' + member.user.tag + ' silenciado por 7 dias (25 avisos)', 'warn', 'moderation');
-                return '🔇 Usuário silenciado por 7 dias (25 avisos)';
-            } catch (err) {
-                logError(`Erro ao aplicar mute: ${err.message}`);
-                sendLog('❌ Erro ao aplicar mute em ' + member.user.tag + ': ' + err.message, 'error', 'system');
-            }
-            return null;
-        }
-
-        if (n >= 20) {
-            try {
-                await member.timeout(86400000, '20 avisos - mute automático de 24h (HostVille • BOT)');
-                logInfo(`${member.user.tag} foi silenciado por 24h (20 avisos)`);
-                sendLog('🔇 ' + member.user.tag + ' silenciado por 24h (20 avisos)', 'warn', 'moderation');
-                return '🔇 Usuário silenciado por 24h (20 avisos)';
-            } catch (err) {
-                logError(`Erro ao aplicar mute: ${err.message}`);
-                sendLog('❌ Erro ao aplicar mute em ' + member.user.tag + ': ' + err.message, 'error', 'system');
-            }
-            return null;
-        }
-
-        if (n >= 15) {
-            try {
-                await member.timeout(21600000, '15 avisos - mute automático de 6h (HostVille • BOT)');
-                logInfo(`${member.user.tag} foi silenciado por 6h (15 avisos)`);
-                sendLog('🔇 ' + member.user.tag + ' silenciado por 6h (15 avisos)', 'warn', 'moderation');
-                return '🔇 Usuário silenciado por 6h (15 avisos)';
-            } catch (err) {
-                logError(`Erro ao aplicar mute: ${err.message}`);
-                sendLog('❌ Erro ao aplicar mute em ' + member.user.tag + ': ' + err.message, 'error', 'system');
-            }
-            return null;
-        }
-
-        if (n >= 10) {
-            try {
-                await member.timeout(3600000, '10 avisos - mute automático de 1h (HostVille • BOT)');
-                logInfo(`${member.user.tag} foi silenciado por 1h (10 avisos)`);
-                sendLog('🔇 ' + member.user.tag + ' silenciado por 1h (10 avisos)', 'warn', 'moderation');
-                return '🔇 Usuário silenciado por 1h (10 avisos)';
-            } catch (err) {
-                logError(`Erro ao aplicar mute: ${err.message}`);
-                sendLog('❌ Erro ao aplicar mute em ' + member.user.tag + ': ' + err.message, 'error', 'system');
-            }
-            return null;
-        }
-
         return null;
     }
 }
