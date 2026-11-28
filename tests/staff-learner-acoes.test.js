@@ -81,6 +81,33 @@ function configurarTmp() {
             assert.strictEqual(SL.inferirAcao('olá, tudo bem?', ''), null);
         });
 
+        await teste('inferência cobre gírias, erros e artigos', () => {
+            const esperado = {
+                'cria um canal chamado rp': 'CRIAR_CANAL',
+                'fecha o ticket 3': 'FECHAR_TICKET',
+                'assumo o ticket': 'ASSUMIR_TICKET',
+                'abre um ticket pro joão': 'CRIAR_TICKET',
+                'libera a palavra lixo': 'LIBERAR_PALAVRA',
+                'bane a palavra lixo': 'BANIR_PALAVRA',
+                'mostra os warn dele': 'VER_WARNINGS',
+                'tira os avisos do cara': 'LIMPAR_AVISOS',
+                'desbloqueia o canal': 'DESLIGAR_TRANCA',
+                'unlock': 'DESLIGAR_TRANCA',
+                'tira a voz dele': 'MUTAR',
+                'mute de 5 min no cara': 'MUTAR',
+                'tira ele do server': 'EXPULSAR',
+                'remove ele pra sempre': 'BANIR',
+                'como tá o servidor': 'STATUS',
+                'liga o sistema de punir': 'ATIVAR_FUNCAO',
+                'desabilita o sistema de punish': 'DESLIGAR_FUNCAO'
+            };
+            for (const [frase, acao] of Object.entries(esperado)) {
+                const r = SL.inferirAcao(frase, '');
+                assert.ok(r, `sem inferência para: ${frase}`);
+                assert.strictEqual(r.acao, acao, `${frase} -> ${r.acao} (esperado ${acao})`);
+            }
+        });
+
         await teste('embed vem sem emoji e com cor escolhida', () => {
             const e = SL.buildEmbed('🔴 DESLIGADA: punição automática 🎉', '#2f6feb');
             assert.ok(!/[\p{Extended_Pictographic}]/u.test(e.data.description), e.data.description);

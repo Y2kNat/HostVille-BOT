@@ -17,6 +17,7 @@ const db = require('../database/db');
 const Memory = require('../models/Memory');
 const Features = require('./FeatureRegistry');
 const Actions = require('./StaffLearnerActions');
+const Intents = require('../utils/staffLearnerIntents');
 
 class StaffLearner {
 
@@ -49,17 +50,7 @@ class StaffLearner {
             .replace(/[^a-z0-9 ]/g, ' ').replace(/\s+/g, ' ').trim();
     }
 
-    static resolverChave(texto) {
-        const alvo = this.normalizar(texto);
-        if (!alvo) return null;
-        const cru = String(texto || '').toLowerCase().replace(/\s+/g, ' ').trim();
-        if (Features.keys().includes(cru)) return cru;
-        if (Features.keys().includes(alvo)) return alvo;
-        for (const [nome, chave] of Object.entries(this.ALIASES_FUNCAO)) {
-            if (this.normalizar(nome) === alvo) return chave;
-        }
-        return null;
-    }
+    static resolverChave(texto) { return Intents.extrairChave(texto); }
 
     /** ACAO / ALVO / VALOR / RESPOSTA / COR, em qualquer ordem. */
     static parseAcao(response) {
@@ -117,22 +108,17 @@ O pedido do staff ${message.author.username} foi: "${msg}"
 ${historico}
 REGRAS ABSOLUTAS:
 - Nunca aja no servidor de staff (${this.BLOQUEADOS.join(', ')}). Toda ação é somente no servidor ${this.GUILD_ALVO}.
-- Não invente IDs. Se faltar ID de usuário/canal, diga isso na resposta.
+- IDs e NOMES são aceitos: se o pedido der um nome (joão, canal de coords, cargo staff), coloque esse nome no ALVO — o sistema resolve. Não invente IDs; se não houver nem ID nem nome, aí sim pergunte.
 - Nunca use emojis, markdown ou frases prontas. Escreva a resposta de um jeito novo a cada pedido, em no máximo 2 linhas, afirmando apenas o que foi realmente feito.
 - Chaves globais (manutencao, guard, autokb, canal_estudo, roast) NÃO podem ser alteradas por aqui.
 
 AÇÕES DISPONÍVEIS:
 ${catalogo}
 
-COMO MAPEAR O PEDIDO (use SEMPRE uma destas ações, nunca ACAO: NENHUMA quando o pedido pedir algo):
-- "desligue / desative / desabilite / pare / tire <função>" -> DESLIGAR_FUNCAO, ALVO = nome da função
-- "ligue / ative / habilite / volte com <função>" -> ATIVAR_FUNCAO, ALVO = nome da função
-- "bane / expulse / mute / silencie / adicione aviso <usuario>" -> BANIR / EXPULSAR / MUTAR / DAR_AVISO
-- "crie um canal / ticket / cargo / tarefa" -> CRIAR_CANAL / CRIAR_TICKET / CRIAR_CARGO / ADICIONAR_PENDENCIA
-- "apague / limpe mensagens" -> LIMPAR
-- "quero ver / liste / quantos" -> STATUS / LISTAR_CANAIS / LISTAR_CARGOS / VER_WARNINGS / LISTAR_FEATURES
-- "desfazer / voltar atrás" -> DESFAZER_ULTIMA
+COMO MAPEAR O PEDIDO (nunca use ACAO: NENHUMA quando o pedido pedir algo — traduza gírias, abreviações e erros de ortografia):
+${Intents.descricoesPrompt()}
 
+NOMES E ERROS COMUNS: punição automática / punicão automatica / punição autmatica / puni = punicao_auto; filtro de palavra = filtro_palavras; anti span / span = anti_spam; ia de moderaçao = ia_moderacao; monitora = monitoramento.
 Se o pedido já traz o nome da função (ex.: "punição automática"), USE esse nome no ALVO. NUNCA responda pedindo para especificar: o nome já foi dado.
 
 Responda SEMPRE neste formato:
@@ -151,18 +137,7 @@ Se não for uma ação, use ACAO: NENHUMA e escreva a resposta normal em RESPOST
      * forma. Medido em 28/11: "desligue a punição automática" voltou como
      * NENHUMA com ALVO correto e resposta pedindo especificação.
      */
-    static inferirAcao(msg, alvo) {
-        const texto = String(msg || '');
-        const chave = this.resolverChave(alvo) || this.resolverChave(texto);
-        if (!chave) return null;
-        if (/deslig|desativ|desabilit|inativ|parar|tirar|remover a fun/i.test(texto)) {
-            return { acao: 'DESLIGAR_FUNCAO', alvo: chave };
-        }
-        if (/ativ|habilit|liga|ligue|volt(ar)? com|acender/i.test(texto)) {
-            return { acao: 'ATIVAR_FUNCAO', alvo: chave };
-        }
-        return null;
-    }
+    static inferirAcao(msg, alvo) { return Intents.inferir(msg, alvo); }
 
     /** Segunda chamada curta para gerar o texto quando a principal não trouxe. */
     static async textoDaIA(msg, parsed, resultado) {

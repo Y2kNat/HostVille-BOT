@@ -80,19 +80,38 @@ class StaffLearnerActions {
         const bloqueio = this.assertAlvoSeguro({ guildId: alvoGuild });
         if (bloqueio) return falha(bloqueio);
 
-        const membroPorId = async (id) => {
-            const uid = digits(id);
-            if (!uid) return null;
+        // Aceita ID, menção ou NOME — o pedido em linguagem natural nem
+        // sempre traz snowflake. A busca é SEMPRE no servidor alvo.
+        const membroPorId = async (texto) => {
             if (!guild) return null;
-            return guild.members.fetch(uid).catch(() => null);
+            const uid = digits(texto);
+            if (uid) return guild.members.fetch(uid).catch(() => null);
+            const query = String(texto || '').trim()
+                .replace(/^<@!?/, '').replace(/>$/, '').replace(/^(pra|para|pro|do|de)\s+/i, '');
+            if (query.length < 3) return null;
+            const encontrados = await guild.members.fetch({ query, limit: 10 }).catch(() => null);
+            if (!encontrados || !encontrados.size) return null;
+            const alvo = query.toLowerCase();
+            return encontrados.find(m =>
+                m.user.username.toLowerCase().includes(alvo)
+                || String(m.nickname || '').toLowerCase().includes(alvo)) || encontrados.first();
         };
-        const canalPorId = async (id) => {
-            const cid = digits(id);
-            if (!cid || !guild) return null;
-            const ch = await guild.channels.fetch(cid).catch(() => null);
+        const canalPorId = async (texto) => {
+            if (!guild) return null;
+            const cid = digits(texto);
+            let ch = cid ? await guild.channels.fetch(cid).catch(() => null) : null;
+            if (!ch) {
+                const nome = String(texto || '').trim().toLowerCase()
+                    .replace(/^#/, '').replace(/^(o|a)\s+/, '');
+                if (nome) {
+                    const limpo = nome.replace(/[^a-z0-9]/g, '-');
+                    ch = guild.channels.cache.find(c =>
+                        c.name.toLowerCase().includes(nome)
+                        || c.name.toLowerCase().replace(/[^a-z0-9]/g, '-').includes(limpo));
+                }
+            }
             if (!ch) return null;
-            const bloqueioCh = this.assertAlvoSeguro({ channelId: cid });
-            return bloqueioCh ? null : ch;
+            return this.assertAlvoSeguro({ channelId: ch.id }) ? null : ch;
         };
 
         switch (acao) {
