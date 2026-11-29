@@ -103,7 +103,7 @@ const directInsults = [
     'cuzão', 'desgracado', 'desgraça', 'desgraçado', 'estupida', 'estupido',
     'fdp', 'fodado', 'fodasse', 'fodassi', 'foder', 'fodidao', 'fudendo',
     'fudeu', 'fudido', 'idiota', 'idiotinha', 'imbecil', 'inutel', 'inutil',
-    'krl', 'krlh', 'lixo', 'maldita', 'maldito', 'mnda', 'otaria', 'otario',
+    'krl', 'krlh', 'maldita', 'maldito', 'mnda', 'otaria', 'otario',
     'perereca', 'piranha', 'piriguete', 'ppk', 'pqp', 'pqpz', 'puta',
     'putaria', 'puteiro', 'putinho', 'puto', 'putona', 'retardada',
     'retardado', 'sapaton', 'sapatão', 'tmnc', 'tnc', 'trouxa', 'trouxinha',
@@ -138,7 +138,7 @@ const contextualTerms = [
     'chato', 'convencido', 'criminoso', 'crápula', 'danado', 'delinquente',
     'demonio', 'depravado', 'diabo', 'enfadonho', 'enganador', 'fedorento',
     'feia', 'feio', 'folgado', 'futil', 'golpista', 'horrivel', 'horrível',
-    'intolerante', 'irritante', 'ladrão', 'lixinho', 'loucura', 'lucifer',
+    'intolerante', 'irritante', 'ladrão', 'loucura', 'lucifer',
     'malandro', 'manipulador', 'marginal', 'maçante', 'mendigo', 'metido',
     'miseravel', 'miserável', 'nojenta', 'nojento', 'nulo', 'pateta',
     'pentelho', 'pervertido', 'peste', 'pestinha', 'pilantra', 'praga',
@@ -432,6 +432,13 @@ const identityTerms = [
     'mulher trans', 'homem trans', 'pessoa trans'
 ];
 
+// TERMOS ISENTOS — decisão do dono (29/11): "lixo" NUNCA é punido,
+// nem dirigido a pessoa. Fica fora do índice e ainda é filtrado no motor
+// para que fuzzy/embedded/palavra cadastrada não recriem o match.
+const exemptTerms = [
+    'lixo', 'lixoso', 'lixada', 'lixinho', 'lixagens', 'l1xo', 'lix0'
+];
+
 const exclamationTerms = [
     'fds', 'prr', 'tnc', 'vtnc', 'vsf', 'vsfd', 'cu', 'caralho', 'crl', 'crlh',
 ];
@@ -529,7 +536,7 @@ const rules = {
     aggressionMarkers,
     contextSuppressors,
     threatTerms, threatAmbiguousTerms, exclamationTerms,
-    hateSlurs, identityTerms,
+    hateSlurs, identityTerms, exemptTerms,
     complaintObjects, complaintCopulas, complaintIntensifiers, selfReferenceMarkers,
     fuzzyBlocked, fuzzyBlockedPairs, fuzzyBlockedTerms,
     leetMap
@@ -577,7 +584,7 @@ module.exports = {
     illegalTerms, ambiguousTerms, hardBlockTerms, directInsults, profanities,
     contextualTerms, circumventionTerms, shortSensitiveTerms,
     aggressionMarkers, contextSuppressors, threatTerms, threatAmbiguousTerms, exclamationTerms,
-    hateSlurs, identityTerms,
+    hateSlurs, identityTerms, exemptTerms,
     complaintObjects, complaintCopulas, complaintIntensifiers, selfReferenceMarkers,
     fuzzyBlocked, fuzzyBlockedPairs, fuzzyBlockedTerms,
     leet: leetMap,

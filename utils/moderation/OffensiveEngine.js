@@ -13,6 +13,7 @@
  */
 
 const { normalize } = require('./normalizer');
+const { exemptTerms } = require('../../data/offensiveWords');
 const { tokenize, hasPhrase } = require('./tokenizer');
 const { matchCategory } = require('./matcher');
 const contextAnalyzer = require('./contextAnalyzer');
@@ -140,6 +141,13 @@ function analyze(content, options = {}) {
             }
         }
     }
+
+    // Isenção absoluta: "lixo" nunca gera aviso — nem token, nem fuzzy,
+    // nem embutido, nem palavra cadastrada pela staff (decisão do dono).
+    const isentos = new Set(exemptTerms.map(t => normalize(t).normalized));
+    const permitidos = matches.filter(m => !isentos.has(normalize(m.term).normalized));
+    matches.length = 0;
+    matches.push(...permitidos);
 
     // Slur de identidade NÃO é "reclamação de sistema". Sem isto,
     // "o travequinho de bosta voltou pro server" era salvo pelo `server`

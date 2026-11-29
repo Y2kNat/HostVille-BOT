@@ -812,19 +812,23 @@ function nenhumFlag(casos) {
         // roblox + a ofensa "burra do jeito que é". O "roblox" no início
         // NÃO pode desligar o alvo de pessoa no fim da mesma mensagem.
         todosFlag([
-            'roblox é mt lixo, burra do jeito que é',
+            'oi, burra do jeito que é',
             'carro, celular, você é um idiota',
-            'coloquei o carro, seu lixo',
+            'coloquei o carro, seu idiota',
         ]);
     });
 
     await teste('reforma: decisão final NÃO sai do motor para reclamação de produto', () => {
-        const r = engine.analyze('o iPhone 7 Plus é um lixo');
-        assert.strictEqual(r.flagged, false, detalhe('o iPhone 7 Plus é um lixo'));
+        const r = engine.analyze('o iPhone 7 Plus é uma merda');
+        assert.strictEqual(r.flagged, false, detalhe('o iPhone 7 Plus é uma merda'));
         assert.strictEqual(r.decision, 'needs_review',
             `a IA auxiliar precisa decidir, veio ${r.decision}`);
         assert.ok(r.contextFlags && r.contextFlags.hasComplaintPattern,
             'o sinal de reclamação precisa ser exposto para o FilterManager');
+        // "lixo" é isento: nem chega a virar suspeito.
+        const isento = engine.analyze('o iPhone 7 Plus é um lixo');
+        assert.strictEqual(isento.flagged, false, detalhe('o iPhone 7 Plus é um lixo'));
+        assert.strictEqual(isento.decision, 'final_clean');
     });
 
     // ================================================================
@@ -864,6 +868,35 @@ function nenhumFlag(casos) {
             'seu gay de merda',
             'viadagem não combina com você',
         ]);
+    });
+
+    // ================================================================
+    // "LIXO" É ISENTO — decisão do dono 29/11
+    // ================================================================
+
+    await teste('lixo nunca é moderado, em nenhum contexto (frases dos logs)', () => {
+        nenhumFlag([
+            'Lixo',
+            'e muito lixo',
+            'Ai que internet lixo',
+            'iPhone 7 é lixo',
+            'Nossa esse mês tá sendo um lixo',
+            'Eu acho certo, se eu ligo da política e eles tratam como se fosse lixo, eu iria sim tomar atitudes',
+            'Momentos antes de colocar a sucata no lixo',
+            'Lixoso',
+            'Seu lixoso',
+            'meu tio é um lixo',
+            'você é um lixo',
+            'seu lixo',
+            'coloquei o carro, seu lixo',
+            'a empresa é um lixo',
+            'isso é um lixo',
+        ]);
+    });
+
+    await teste('lixo cadastrado pela staff também não pune', () => {
+        const r = engine.analyze('seu lixo', { customWords: ['lixo'] });
+        assert.strictEqual(r.flagged, false, detalhe('seu lixo com customWords'));
     });
 
     // ================================================================

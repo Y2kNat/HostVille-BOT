@@ -88,7 +88,7 @@ function msgFake(id, content, channelId, offsetMs = 0) {
             return respostaFake('NEUTRO | 0.93 | none');
         });
         Classifier.__setCota(0);
-        const r = await FilterManager.decide('o iPhone 7 Plus é um lixo', {
+        const r = await FilterManager.decide('o iPhone 7 Plus é uma merda', {
             guildId: 'g1', channelId: 'c1', messageId: 'm1', historico
         });
         assert.ok(promptVisto.includes('<historico>'), 'o prompt não trouxe o histórico');
@@ -103,7 +103,7 @@ function msgFake(id, content, channelId, offsetMs = 0) {
         let chamou = false;
         Classifier.__setFetch(async () => { chamou = true; return respostaFake('OFENSIVO | 0.9 | high'); });
         Classifier.__setCota(0);
-        const base = await FilterManager.decide('você é um lixo', { guildId: 'g1' });
+        const base = await FilterManager.decide('você é um idiota', { guildId: 'g1' });
         assert.strictEqual(chamou, false, 'caso óbvio não pode gastar chamada de IA');
         assert.strictEqual(base.flagged, true, 'o óbvio continua sendo pego pelo motor');
         Classifier.__setFetch((...args) => fetch(...args));
@@ -113,7 +113,7 @@ function msgFake(id, content, channelId, offsetMs = 0) {
         let chamou = false;
         Classifier.__setFetch(async () => { chamou = true; return respostaFake('OFENSIVO | 0.9 | high'); });
         Classifier.__setCota(config.MODERATION_AI_HOURLY_LIMIT);
-        const r = await FilterManager.decide('o iPhone 7 Plus é um lixo', {
+        const r = await FilterManager.decide('o iPhone 7 Plus é uma merda', {
             guildId: 'g1', channelId: 'c2', messageId: 'm2', historico: []
         });
         assert.strictEqual(chamou, false, 'a cota estourou: nenhuma chamada pode sair');
