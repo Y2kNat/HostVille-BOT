@@ -755,6 +755,151 @@ function nenhumFlag(casos) {
     });
 
     // ================================================================
+    // REFORMA 7.0 — CALIBRAÇÃO COM FRASES REAIS DOS LOGS
+    // ================================================================
+    // Todas as frases abaixo foram extraídas de logs/bot-*.log (350 linhas
+    // "MODERAÇÃO: Usuário:"), não inventadas para o teste. Cada uma era
+    // moderada pelo motor antigo e é um caso que a reformulação precisa
+    // acertar. Manter a origem aqui evita que alguém "calibre" com frases
+    // de laboratório e deixe o erro de produção passar.
+
+    await teste('reforma: reclamação de produto/jogo não é ofensa (frases dos logs)', () => {
+        nenhumFlag([
+            'roblox é mt lixo, eu n entro no gv faz uma semana e fui tomar so agr',
+            'GRAN TURISMO 5 É MT RUIM',
+            'Saudade do PS3 para jogar essa porra vey',
+            'é de graça na steam',
+        ]);
+    });
+
+    await teste('reforma: colisões fuzzy medidas nos logs não moderam', () => {
+        nenhumFlag([
+            'Os eua fizeram isso de graça no vietnam',
+            'A faixa etária do pessoal daqui',
+            'Ele e o Kia picanto eram os BYD dolphin de hoje',
+            'Será que parei de ser considerada minoria?',
+            'o desgrama apagou os carros',
+        ]);
+    });
+
+    await teste('reforma: relato de ofensa e auto-referência não moderam (logs)', () => {
+        nenhumFlag([
+            'Me chamou de desgramado, me chutou, me bateu, puxou minha orelha e ainda me mandou catar coquinho',
+            'Eu n sou burra n',
+            'Tô me sentindo burra <@791076426187145227>',
+            'Não sou tão burra assim não',
+            'Eu não sou burra duhr',
+            'Marrapais, posso parecer trouxa mas cair no golpe 2 vezes é loucura',
+            // Escrita em tempo real durante o teste vivo de 28/11: o termo
+            // "burro" estava em TARGET_RE e fechava o gate sozinho.
+            'meu irmão falou que eu sou um burro por ter esquecido o documento',
+        ]);
+    });
+
+    await teste('reforma: ofensa real dos logs continua sendo pegada', () => {
+        todosFlag([
+            'Vai nd, burra do jeito que é',
+            'Tu é o Nick meio viado né?',
+            'Sua anta',
+            'Aí otaria',
+            'eu vou te matar antws',
+            'Você tem herança? Qualquer coisa eu te mato assim',
+        ]);
+    });
+
+    await teste('reforma: ANTI-BYPASS — objeto antes do xingamento não perdoa', () => {
+        // Variação controlada de duas frases reais: a de reclamação do
+        // roblox + a ofensa "burra do jeito que é". O "roblox" no início
+        // NÃO pode desligar o alvo de pessoa no fim da mesma mensagem.
+        todosFlag([
+            'oi, burra do jeito que é',
+            'carro, celular, você é um idiota',
+            'coloquei o carro, seu idiota',
+        ]);
+    });
+
+    await teste('reforma: decisão final NÃO sai do motor para reclamação de produto', () => {
+        const r = engine.analyze('o iPhone 7 Plus é uma merda');
+        assert.strictEqual(r.flagged, false, detalhe('o iPhone 7 Plus é uma merda'));
+        assert.strictEqual(r.decision, 'needs_review',
+            `a IA auxiliar precisa decidir, veio ${r.decision}`);
+        assert.ok(r.contextFlags && r.contextFlags.hasComplaintPattern,
+            'o sinal de reclamação precisa ser exposto para o FilterManager');
+        // "lixo" é isento: nem chega a virar suspeito.
+        const isento = engine.analyze('o iPhone 7 Plus é um lixo');
+        assert.strictEqual(isento.flagged, false, detalhe('o iPhone 7 Plus é um lixo'));
+        assert.strictEqual(isento.decision, 'final_clean');
+    });
+
+    // ================================================================
+    // HOMOFOBIA / TRANSOFOBIA — caso real do tche7832 nos logs
+    // ================================================================
+
+    await teste('slur de identidade é pego, mesmo com "server" na frase', () => {
+        // Frase REAL do usuario tche7832 (821784654826569761) em 26/11.
+        // O motor antigo deixava passar: "travequinho" nao existia e o
+        // "server" derrubava o score como se fosse reclamacao de sistema.
+        todosFlag([
+            'o travequinho de bosta voltou pro server',
+            'o traveco tá aqui de novo',
+            'o marica chegou',
+            'que fresco, não aguenta nada',
+        ]);
+        const r = engine.analyze('o travequinho de bosta voltou pro server');
+        assert.strictEqual(r.category, 'slur', `categoria ${r.category}`);
+    });
+
+    await teste('identidade citada com respeito NÃO é ofensa', () => {
+        // "gay", "lésbica", "trans", "transexual" e "LGBT" são termos de
+        // identidade: só viram ofensa com marcador de agressão.
+        nenhumFlag([
+            'ele é gay e eu respeito',
+            'minha amiga é lésbica',
+            'ela é trans, e daí?',
+            'sou transexual e orgulhoso disso',
+            'a comunidade LGBT merece respeito',
+            'a trave do telhado quebrou',
+            'o transporte atrasou de novo',
+        ]);
+    });
+
+    await teste('identidade + agressão é ofensa', () => {
+        todosFlag([
+            'seu gay de merda',
+            'viadagem não combina com você',
+        ]);
+    });
+
+    // ================================================================
+    // "LIXO" É ISENTO — decisão do dono 29/11
+    // ================================================================
+
+    await teste('lixo nunca é moderado, em nenhum contexto (frases dos logs)', () => {
+        nenhumFlag([
+            'Lixo',
+            'e muito lixo',
+            'Ai que internet lixo',
+            'iPhone 7 é lixo',
+            'Nossa esse mês tá sendo um lixo',
+            'Eu acho certo, se eu ligo da política e eles tratam como se fosse lixo, eu iria sim tomar atitudes',
+            'Momentos antes de colocar a sucata no lixo',
+            'Lixoso',
+            'Seu lixoso',
+            'meu tio é um lixo',
+            'você é um lixo',
+            'seu lixo',
+            'coloquei o carro, seu lixo',
+            'a empresa é um lixo',
+            'isso é um lixo',
+        ]);
+    });
+
+    await teste('lixo cadastrado pela staff também não pune', () => {
+        const r = engine.analyze('seu lixo', { customWords: ['lixo'] });
+        assert.strictEqual(r.flagged, false, detalhe('seu lixo com customWords'));
+    });
+
+    // ================================================================
     console.log(`\n  ${passou} passaram, ${falhou} falharam`);
     if (falhou) {
         console.log('\n  FALHAS (worklist — cada uma é um bug a corrigir):');

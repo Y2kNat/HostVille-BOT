@@ -1,292 +1,276 @@
+/**
+ * StaffLearner — agente de operações do canal dev.
+ *
+ * O canal de staff (1519076713395519510) é SOMENTE a entrada dos pedidos.
+ * Toda ação mira STAFFLEARNER_GUILD_ID (HostVille GVRP). O servidor de
+ * staff nunca é alvo de nada — nem de consulta, banimento ou toggle.
+ *
+ * A resposta vista no Discord é SEMPRE um embed escrito pelo modelo:
+ * sem emojis, sem texto pré-programado e com cor escolhida pelo modelo.
+ */
+const { EmbedBuilder, PermissionFlagsBits } = require('discord.js');
+const config = require('../config');
+const store = require('../utils/staffLearnerStore');
+const MessageCache = require('../utils/messageCache');
 const kilo = require('./KiloClient');
 const db = require('../database/db');
 const Memory = require('../models/Memory');
-const Pending = require('../models/Pending');
-const TicketManager = require('./TicketManager');
-const { isAdmin } = require('../utils/permissions');
+const Features = require('./FeatureRegistry');
+const Actions = require('./StaffLearnerActions');
+const Intents = require('../utils/staffLearnerIntents');
 
 class StaffLearner {
 
     static LEARN_CHANNEL = '1519076713395519510';
+    static GUILD_ALVO = config.STAFFLEARNER_GUILD_ID;
+    static BLOQUEADOS = config.STAFFLEARNER_BLOCKED_GUILDS.slice();
+
+    static CONSULTAS = ['STATUS', 'VER_FEATURES', 'VER_WARNINGS', 'LISTAR_CANAIS', 'LISTAR_CARGOS', 'AJUDA'];
+    static SO_DONO = ['CONFIGURAR_AGENTE'];
+    static EXIGEM_PERMISSAO = Actions.CATALOGO.slice();
+
+    static ALIASES_FUNCAO = {
+        'filtro de palavras': 'filtro_palavras', 'filtro': 'filtro_palavras',
+        'xingamento': 'filtro_palavras', 'filtro de xingamento': 'filtro_palavras',
+        'punicao automatica': 'punicao_auto', 'punicao': 'punicao_auto',
+        'escada de punicao': 'punicao_auto',
+        'ia de moderacao': 'ia_moderacao', 'moderacao ia': 'ia_moderacao',
+        'anti spam': 'anti_spam', 'antispam': 'anti_spam', 'spam': 'anti_spam',
+        'anti link': 'anti_link', 'antilink': 'anti_link', 'convites': 'anti_link',
+        'anti raid': 'anti_raid', 'antiraid': 'anti_raid',
+        'atendente automatico': 'atendente_auto', 'atendente': 'atendente_auto',
+        'transcricao': 'transcript', 'resumo por ia': 'transcript_ia',
+        'auto kb': 'autokb', 'autokb': 'autokb',
+        'voz': 'chat_ia', 'modo voz': 'chat_ia'
+    };
+
+    static normalizar(texto) {
+        return String(texto || '').toLowerCase().normalize('NFD')
+            .replace(/[\u0300-\u036f]/g, '')
+            .replace(/[^a-z0-9 ]/g, ' ').replace(/\s+/g, ' ').trim();
+    }
+
+    static resolverChave(texto) { return Intents.extrairChave(texto); }
+
+    /** ACAO / ALVO / VALOR / RESPOSTA / COR, em qualquer ordem. */
+    static parseAcao(response) {
+        if (!response) return null;
+        const acaoMatch = response.match(/ACAO\s*:\s*([^\n]+)/i);
+        if (!acaoMatch) return null;
+        const acao = acaoMatch[1].trim().toUpperCase().replace(/\s+/g, '_');
+        const campo = (nome) => {
+            const m = response.match(new RegExp(nome + '\\s*:\\s*([^\\n]+)', 'i'));
+            return m ? m[1].trim() : '';
+        };
+        const respostaMatch = response.match(/RESPOSTA\s*:\s*([\s\S]*?)(?=\n\s*COR\s*:|$)/i);
+        const corMatch = response.match(/COR\s*:\s*([^\n]+)/i);
+        return {
+            acao,
+            alvo: campo('ALVO'),
+            valor: campo('VALOR'),
+            resposta: respostaMatch ? respostaMatch[1].trim() : '',
+            cor: corMatch ? corMatch[1].trim() : ''
+        };
+    }
+
+    /** Embed limpo: sem emoji, sem título fixo, cor decidida pelo modelo. */
+    static buildEmbed(texto, cor) {
+        const limpo = String(texto || '')
+            .replace(/[\p{Extended_Pictographic}\u{1F1E6}-\u{1F1FF}]/gu, ' ')
+            .replace(/[*_`>#]/g, '')
+            .replace(/\s+/g, ' ').trim().slice(0, 4000) || 'Não consegui confirmar o resultado.';
+        const hex = /^#?[0-9a-fA-F]{6}$/.test(String(cor || '').trim())
+            ? parseInt(String(cor).replace('#', ''), 16)
+            : 0x808080;
+        return new EmbedBuilder().setColor(hex).setDescription(limpo);
+    }
+
+    static async canModerateNoAlvo(message, conn) {
+        if (message.author?.id === config.OWNER_ID) return true;
+        const guild = global.client?.guilds?.cache?.get(this.GUILD_ALVO);
+        if (!guild) return false;
+        const membro = await guild.members.fetch(message.author.id).catch(() => null);
+        if (!membro) return false;
+        if (conn?.staffRoleId && membro.roles.cache.has(conn.staffRoleId)) return true;
+        if (Array.isArray(config.ADMIN_ROLES) && config.ADMIN_ROLES.some(r => membro.roles.cache.has(r))) return true;
+        return membro.permissions.has(PermissionFlagsBits.Administrator)
+            || membro.permissions.has(PermissionFlagsBits.ManageGuild);
+    }
+
+    static promptPrincipal(msg, message, ctx) {
+        const catalogo = Actions.CATALOGO.join(', ');
+        const historico = ctx.historico.length
+            ? '\nCONVERSA RECENTE NO CANAL (contexto, não alvo):\n' +
+              ctx.historico.map(h => '- ' + String(h.content || '').slice(0, 160)).join('\n') + '\n'
+            : '';
+        return `Você é o assistente de operações do servidor ${ctx.nomeServidor}.
+O pedido do staff ${message.author.username} foi: "${msg}"
+${historico}
+REGRAS ABSOLUTAS:
+- Nunca aja no servidor de staff (${this.BLOQUEADOS.join(', ')}). Toda ação é somente no servidor ${this.GUILD_ALVO}.
+- IDs e NOMES são aceitos: se o pedido der um nome (joão, canal de coords, cargo staff), coloque esse nome no ALVO — o sistema resolve. Não invente IDs; se não houver nem ID nem nome, aí sim pergunte.
+- Nunca use emojis, markdown ou frases prontas. Escreva a resposta de um jeito novo a cada pedido, em no máximo 2 linhas, afirmando apenas o que foi realmente feito.
+- Chaves globais (manutencao, guard, autokb, canal_estudo, roast) NÃO podem ser alteradas por aqui.
+
+AÇÕES DISPONÍVEIS:
+${catalogo}
+
+COMO MAPEAR O PEDIDO (nunca use ACAO: NENHUMA quando o pedido pedir algo — traduza gírias, abreviações e erros de ortografia):
+${Intents.descricoesPrompt()}
+
+NOMES E ERROS COMUNS: punição automática / punicão automatica / punição autmatica / puni = punicao_auto; filtro de palavra = filtro_palavras; anti span / span = anti_spam; ia de moderaçao = ia_moderacao; monitora = monitoramento.
+Se o pedido já traz o nome da função (ex.: "punição automática"), USE esse nome no ALVO. NUNCA responda pedindo para especificar: o nome já foi dado.
+
+Responda SEMPRE neste formato:
+ACAO: NOME_DA_ACAO ou NENHUMA
+ALVO: id, nome ou dados necessarios
+VALOR: informacao extra
+RESPOSTA: frase curta, natural e diferente, sem emojis
+COR: #RRGGBB combinando com o resultado
+
+Se não for uma ação, use ACAO: NENHUMA e escreva a resposta normal em RESPOSTA.`;
+    }
+
+    /**
+     * Rede de segurança: se a IA marcou NENHUMA mas o pedido claramente pede
+     * para ligar/desligar uma função cujo nome aparece, executamos de todo
+     * forma. Medido em 28/11: "desligue a punição automática" voltou como
+     * NENHUMA com ALVO correto e resposta pedindo especificação.
+     */
+    static inferirAcao(msg, alvo) { return Intents.inferir(msg, alvo); }
+
+    /** Segunda chamada curta para gerar o texto quando a principal não trouxe. */
+    static async textoDaIA(msg, parsed, resultado) {
+        const prompt = `Escreva UMA frase curta em português brasileiro, sem emojis, sem markdown, sem aspas e sem frases prontas, descrevendo o resultado desta operação. Use uma redação natural e diferente do usual. Máximo 2 linhas.
+Pedido original: ${msg}
+Ação: ${parsed?.acao || 'NENHUMA'}
+Resultado real: ${JSON.stringify(resultado || {})}
+Responda exatamente assim:
+RESPOSTA: <sua frase>
+COR: <#RRGGBB>`;
+        try {
+            const r = await kilo.chat({ messages: [{ role: 'user', content: prompt }], temperature: 0.6, max_tokens: 160 });
+            const m = r && r.match(/RESPOSTA\s*:\s*([^\n]+)/i);
+            const c = r && r.match(/COR\s*:\s*([^\n]+)/i);
+            return { resposta: m ? m[1].trim() : '', cor: c ? c[1].trim() : '' };
+        } catch (e) {
+            return { resposta: '', cor: '' };
+        }
+    }
 
     static async process(message) {
         if (message.channel.id !== this.LEARN_CHANNEL) return false;
         if (message.author.bot) return false;
-
-        // Chave `canal_estudo` do /adm. Sem ela o canal volta a ser um canal
-        // comum: nada é aprendido e nada é executado a partir do que é
-        // escrito nele.
         try {
-            const Features = require('./FeatureRegistry');
             if (!Features.ligadoSync('canal_estudo')) return false;
-        } catch (e) { /* registry indisponível: mantém o comportamento */ }
+        } catch (e) { /* registry indisponível: mantém o fluxo */ }
 
-        const msg = message.content.trim();
-        if (!msg || msg.length < 3) return false;
-
+        const msg = String(message.content || '').trim();
+        if (msg.length < 3) return false;
         await message.channel.sendTyping();
 
+        const cfg = store.configAtual();
+        const alvoGuild = cfg.guildAlvo;
+        if (this.BLOQUEADOS.includes(alvoGuild) || cfg.bloqueados.includes(alvoGuild)) return false;
+
         try {
-            const conn = await db.getConnection(message.guild.id);
-            const mainGuild = conn?.communityGuildId || message.guild.id;
-            const knowledge = await db.getKnowledge(mainGuild);
-            
-            const today = new Date();
-            today.setHours(0, 0, 0, 0);
-            const ticketsHoje = await Memory.countDocuments({ category: 'ticket', timestamp: { $gte: today } });
-            const ticketsAtivos = await Memory.countDocuments({ category: 'ticket', understood: false });
-            const totalMemorias = await Memory.countDocuments({});
-            const guildConfig = await db.getConnection(mainGuild) || {};
-
-            const dataContext = `📊 DADOS REAIS:
-- Tickets hoje: ${ticketsHoje} | Ativos: ${ticketsAtivos}
-- Memórias: ${totalMemorias}
-- Conhecimentos: ${Object.keys(knowledge).length}
-- Voz: ${guildConfig.voiceMode ? 'ON' : 'OFF'}
-- Servidor: ${conn?.communityGuildName || 'HostVille'}
-- StaffRole: ${conn?.staffRoleId || 'N/A'}`;
-
-            const systemPrompt = `Você é o HostBot, um assistente que EXECUTA QUALQUER COISA que o staff pedir.
-
-${dataContext}
-
-O staff ${message.author.username} pediu: "${msg}"
-
-VOCÊ PODE FAZER TUDO. Para ações, responda EXATAMENTE neste formato:
-ACAO: nome_da_acao
-ALVO: ids ou nomes
-VALOR: o que for necessário
-
-AÇÕES QUE VOCÊ PODE EXECUTAR:
-- FECHAR_TICKET: fecha ticket por número
-- ATIVAR_VOZ: ativa modo voz
-- DESATIVAR_VOZ: desativa modo voz  
-- MUTAR: silencia usuário (precisa ID)
-- DESMUTAR: libera usuário
-- EXPULSAR: expulsa usuário
-- BANIR: bane usuário
-- APRENDER: salva conhecimento (ALVO=palavras, VALOR=resposta)
-- ADICIONAR_PENDENCIA: cria tarefa pro bot
-- RESPONDER_CANAL: manda mensagem em canal específico
-- LIMPAR: limpa mensagens do chat
-
-Se não for ação, responda como assistente normal.
-Máximo 4 linhas. Português brasileiro.`;
-
-            const response = await kilo.chat({
-                messages: [{ role: 'system', content: systemPrompt }, { role: 'user', content: msg }],
-                temperature: 0.3,
-                max_tokens: 400
+            const conn = await db.getConnection(alvoGuild) || {};
+            const historico = MessageCache.recentes(message.channel.id, 5, message.id);
+            const ctx = { historico, nomeServidor: conn.communityGuildName || 'HostVille', alvoGuild };
+            const respostaIA = await kilo.chat({
+                messages: [{ role: 'system', content: this.promptPrincipal(msg, message, ctx) },
+                           { role: 'user', content: msg }],
+                temperature: 0.4, max_tokens: 500
             });
+            const parsed = this.parseAcao(respostaIA)
+                || { acao: 'NENHUMA', alvo: '', valor: '', resposta: '', cor: '' };
+            let acao = parsed.acao || 'NENHUMA';
+            let textoInferido = false;
+            if (acao === 'NENHUMA') {
+                const inferida = this.inferirAcao(msg, parsed.alvo);
+                if (inferida) {
+                    acao = inferida.acao;
+                    parsed.alvo = inferida.alvo;
+                    // A IA principal escreveu um texto para NENHUMA ação;
+                    // ele não pode ser reaproveitado depois que inferimos
+                    // a ação real.
+                    textoInferido = true;
+                }
+            }
+            const simular = /\b(simular|sem executar|apenas teste|so teste)\b/i.test(msg);
+            let resultado = { sucesso: true, detalhe: { simulado: true } };
+            let recusado = null;
 
-            await Memory.create({
-                user: message.author.username,
-                userId: message.author.id,
-                question: msg,
-                answer: response || 'Processado',
-                understood: true,
-                category: 'staff_learning',
-                guildId: message.guild.id,
-                timestamp: new Date()
-            });
-
-            // TENTAR EXECUTAR AÇÃO
-            const executed = await this.executeAnyAction(response, message, mainGuild, conn);
-            
-            if (executed) {
-                await message.reply({ content: executed });
-            } else {
-                await this.extractKnowledge(msg, mainGuild, conn);
-                if (response && !response.includes('ACAO:')) {
-                    await message.reply({ content: response });
-                } else if (!response) {
-                    await message.reply({ content: '✅ Entendido! O que mais?' });
+            if (acao !== 'NENHUMA') {
+                if (this.SO_DONO.includes(acao) && message.author.id !== config.OWNER_ID) {
+                    recusado = 'permissao';
+                } else if (!await this.canModerateNoAlvo(message, conn)) {
+                    recusado = 'permissao';
+                } else if (!store.podeExecutar(message.author.id, cfg.cooldownMs)
+                           && !this.CONSULTAS.includes(acao)) {
+                    recusado = 'cooldown';
+                } else if (simular) {
+                    resultado = { sucesso: true, detalhe: { simulado: true, acao, alvo: parsed.alvo } };
+                } else {
+                    resultado = await Actions.executar(acao, {
+                        guildAlvo: alvoGuild, autor: message.author, membroAutor:
+                            await (async () => {
+                                const g = global.client?.guilds?.cache?.get(alvoGuild);
+                                return g ? g.members.fetch(message.author.id).catch(() => null) : null;
+                            })(),
+                        alvo: parsed.alvo, valor: parsed.valor,
+                        resolverChave: (t) => this.resolverChave(t)
+                    });
+                    if (!this.CONSULTAS.includes(acao)) store.marcarExecucao(message.author.id);
                 }
             }
 
+            // Auditoria: sucesso, recusa e simulação.
+            store.registrarAcao({
+                autorId: message.author.id, autorTag: message.author.tag,
+                pedido: msg, acao, alvo: parsed?.alvo, valor: parsed?.valor,
+                sucesso: !recusado && resultado.sucesso,
+                detalhe: recusado || JSON.stringify(resultado.detalhe || resultado.erro || '').slice(0, 200),
+                guildOrigem: message.guild.id, guildAlvo: alvoGuild
+            });
+
+            // Texto final: usa o escrito pela IA principal quando há sucesso;
+            // caso contrário pede um texto novo já com o resultado real.
+            let texto = parsed?.resposta || '';
+            let cor = parsed?.cor || '';
+            if (acao !== 'NENHUMA' && (recusado || !resultado.sucesso || !texto || textoInferido)) {
+                const gerado = await this.textoDaIA(msg, parsed, {
+                    ...resultado, recusado, acao
+                });
+                texto = gerado.resposta || texto;
+                cor = gerado.cor || cor;
+            }
+            if (!texto) {
+                const gerado = await this.textoDaIA(msg, parsed, { resposta: respostaIA, acao });
+                texto = gerado.resposta; cor = gerado.cor || cor;
+            }
+
+            await Memory.create({
+                user: message.author.username, userId: message.author.id,
+                question: msg, answer: respostaIA || 'Processado', understood: true,
+                category: 'staff_learning', guildId: message.guild.id, timestamp: new Date()
+            });
+
+            await message.reply({ embeds: [this.buildEmbed(texto, cor)] });
             return true;
         } catch (e) {
             console.error('StaffLearner:', e.message);
-            await message.reply({ content: '❌ ' + e.message }).catch(() => {});
+            const gerado = await this.textoDaIA(msg, null, { erro: e.message });
+            await message.reply({ embeds: [this.buildEmbed(gerado.resposta, gerado.cor)] }).catch(() => {});
             return true;
         }
     }
+}
 
-    static canModerate(message, conn) {
-        const member = message.member;
-        if (!member) return false;
-        if (message.author.id === process.env.OWNER_ID) return true;
-        try {
-            if (isAdmin(member)) return true;
-        } catch (e) {}
-        if (conn?.staffRoleId && member.roles.cache.has(conn.staffRoleId)) return true;
-        return false;
-    }
-
-    static async executeAnyAction(response, message, mainGuild, conn) {
-        if (!response) return null;
-
-        const acaoMatch = response.match(/ACAO\s*:\s*(.+)/i);
-        if (!acaoMatch) return null;
-
-        const acao = acaoMatch[1].trim().toUpperCase().replace(/\s+/g, '_');
-        const alvoMatch = response.match(/ALVO\s*:\s*(.+)/i);
-        const valorMatch = response.match(/VALOR\s*:\s*([\s\S]+)/i);
-        const alvo = alvoMatch ? alvoMatch[1].trim() : '';
-        const valor = valorMatch ? valorMatch[1].trim() : '';
-
-        // Bloquear ações de punição/gerenciamento sem permissão de staff.
-        //
-        // B24: RESPONDER_CANAL não estava nesta lista, e era a lacuna mais
-        // grave do canal de aprendizado. Qualquer membro daquele canal
-        // escrevia "ACAO: RESPONDER_CANAL / ALVO: <id> / VALOR: <texto>",
-        // o modelo obedecia, e o bot postava a mensagem — em QUALQUER
-        // canal de QUALQUER servidor onde estivesse, porque o lookup era
-        // `global.client.channels.cache.get(chId)`, o cache global, sem
-        // comparar com mainGuild. O conteúdo ainda era texto gerado por IA.
-        //
-        // ADICIONAR_PENDENCIA entra junto: cria tarefa para o bot executar
-        // depois, o que é a mesma coisa com um passo de atraso.
-        const EXIGEM_PERMISSAO = [
-            'FECHAR_TICKET', 'MUTAR', 'DESMUTAR', 'EXPULSAR', 'BANIR', 'LIMPAR',
-            'RESPONDER_CANAL', 'ADICIONAR_PENDENCIA'
-        ];
-        if (EXIGEM_PERMISSAO.includes(acao) && !this.canModerate(message, conn)) {
-            return '❌ Sem permissão para executar essa ação.';
-        }
-
-        console.log(`⚡ Executando: ${acao}`);
-
-        try {
-            switch (acao) {
-                case 'FECHAR_TICKET': {
-                    const num = parseInt(alvo.replace(/\D/g, ''));
-                    if (!num) return '❌ Qual número do ticket?';
-                    const tickets = await Memory.find({ category: 'ticket', understood: false }).lean();
-                    for (const t of tickets) {
-                        const d = JSON.parse(t.answer || '{}');
-                        if (d.number === num) {
-                            const ch = global.client?.channels?.cache?.get(d.channelId);
-                            if (ch) { await TicketManager.closeTicket(ch, message.author, 'Fechado via comando da staff'); return `✅ Ticket #${String(num).padStart(4, '0')} fechado!`; }
-                            else { await db.closeTicket(d.channelId); return `✅ Ticket #${String(num).padStart(4, '0')} fechado (canal já removido).`; }
-                        }
-                    }
-                    return `❌ Ticket #${String(num).padStart(4, '0')} não encontrado.`;
-                }
-
-                case 'ATIVAR_VOZ': {
-                    const gc = await db.getConnection(mainGuild) || {};
-                    gc.voiceMode = true;
-                    await db.saveConnection(mainGuild, gc);
-                    return '🔊 Voz ATIVADA!';
-                }
-
-                case 'DESATIVAR_VOZ': {
-                    const gc = await db.getConnection(mainGuild) || {};
-                    gc.voiceMode = false;
-                    await db.saveConnection(mainGuild, gc);
-                    return '📝 Voz DESATIVADA!';
-                }
-
-                case 'MUTAR': {
-                    const userId = alvo.replace(/\D/g, '');
-                    if (!userId) return '❌ ID do usuário?';
-                    const guild = global.client?.guilds?.cache?.get(mainGuild);
-                    if (!guild) return '❌ Servidor não encontrado';
-                    const member = await guild.members.fetch(userId).catch(() => null);
-                    if (!member) return '❌ Usuário não encontrado';
-                    const tempo = parseInt(valor) || 600000;
-                    await member.timeout(tempo, 'StaffLearner');
-                    return `🔇 <@${userId}> mutado por ${tempo/60000}min`;
-                }
-
-                case 'DESMUTAR': {
-                    const userId = alvo.replace(/\D/g, '');
-                    const guild = global.client?.guilds?.cache?.get(mainGuild);
-                    const member = await guild.members.fetch(userId).catch(() => null);
-                    if (!member) return '❌ Usuário não encontrado';
-                    await member.timeout(null);
-                    return `🔊 <@${userId}> desmutado!`;
-                }
-
-                case 'EXPULSAR': {
-                    const userId = alvo.replace(/\D/g, '');
-                    const guild = global.client?.guilds?.cache?.get(mainGuild);
-                    const member = await guild.members.fetch(userId).catch(() => null);
-                    if (!member) return '❌ Usuário não encontrado';
-                    await member.kick(valor || 'StaffLearner');
-                    return `👢 ${member.user.tag} expulso!`;
-                }
-
-                case 'BANIR': {
-                    const userId = alvo.replace(/\D/g, '');
-                    const guild = global.client?.guilds?.cache?.get(mainGuild);
-                    const member = await guild.members.fetch(userId).catch(() => null);
-                    if (!member) return '❌ Usuário não encontrado';
-                    await member.ban({ reason: valor || 'StaffLearner' });
-                    return `🔨 ${member.user.tag} banido!`;
-                }
-
-                case 'APRENDER': {
-                    const keywords = alvo.toLowerCase().split(/[, ]+/).filter(w => w.length > 2);
-                    if (keywords.length === 0 || !valor) return '❌ Palavras e resposta?';
-                    const entryId = keywords[0].replace(/[^a-z0-9_]/g, '_').substring(0, 30);
-                    await db.addKnowledge(mainGuild, entryId, keywords, valor);
-                    return `✅ Aprendido: ${keywords.join(', ')}`;
-                }
-
-                case 'ADICIONAR_PENDENCIA': {
-                    await Pending.create({ type: alvo.toLowerCase() || 'acao', data: { descricao: valor, guildId: mainGuild } });
-                    return '✅ Pendência criada!';
-                }
-
-                case 'RESPONDER_CANAL': {
-                    const chId = alvo.replace(/\D/g, '');
-                    const ch = global.client?.channels?.cache?.get(chId);
-                    // B24: mesmo já exigindo permissão acima, o canal ainda
-                    // precisa ser DESTA guild. `client.channels.cache` é o
-                    // cache global e devolve canais de qualquer servidor
-                    // onde o bot esteja; sem esta comparação, um admin da
-                    // staff de um servidor manda o bot escrever em outro.
-                    if (ch && mainGuild && ch.guildId !== mainGuild) {
-                        return '❌ Esse canal não é deste servidor.';
-                    }
-                    if (ch) { await ch.send(valor); return '✅ Mensagem enviada!'; }
-                    return '❌ Canal não encontrado';
-                }
-
-                case 'LIMPAR': {
-                    const qtd = parseInt(alvo) || 10;
-                    const fetched = await message.channel.messages.fetch({ limit: qtd + 1 });
-                    await message.channel.bulkDelete(fetched);
-                    return `🧹 ${qtd} mensagens limpas!`;
-                }
-
-                default:
-                    return `⚠️ Entendi que era uma ação, mas não reconheci "${acao}". Pode reformular?`;
-            }
-        } catch (e) {
-            return '❌ Erro: ' + e.message;
-        }
-
-        return null;
-    }
-
-    static async extractKnowledge(msg, guildId, conn) {
-        const ensinarMatch = msg.match(/quando\s+(?:algu[ée]m\s+)?perguntar(?:em)?\s+[""](.+?)[""]\s+(?:voc[eê]\s+deve|responda|diga|fale)\s+[""](.+?)[""]/i);
-        if (ensinarMatch) {
-            const keywords = ensinarMatch[1].toLowerCase().replace(/[?.,!?]/g, '').split(' ').filter(w => w.length > 3);
-            if (keywords.length > 0) {
-                await db.addKnowledge(guildId, keywords[0].replace(/[^a-z0-9_]/g, '_').substring(0, 30), keywords, ensinarMatch[2]);
-            }
-            return;
-        }
-
-        if (msg.length > 100) {
-            const keywords = msg.substring(0, 100).toLowerCase().split(' ').filter(w => w.length > 3).slice(0, 5);
-            await db.addKnowledge(guildId, 'staff_' + Date.now().toString(36), keywords, msg.substring(0, 500));
-        }
-    }
+// Guarda de inicialização: uma config errada nunca pode transformar o
+// servidor de staff no alvo das ações.
+if (StaffLearner.BLOQUEADOS.includes(StaffLearner.GUILD_ALVO)) {
+    throw new Error('[StaffLearner] GUILD_ALVO está na lista de bloqueados — abortando');
 }
 
 module.exports = StaffLearner;

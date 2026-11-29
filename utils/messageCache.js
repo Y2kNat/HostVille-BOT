@@ -42,4 +42,31 @@ function update(m) {
 function get(id) { return cache.get(String(id)) || null; }
 function size() { return cache.size; }
 
-module.exports = { add, update, get, size };
+/**
+ * Últimas N mensagens de um canal, anteriores a `antesDeId`.
+ *
+ * Usado pela IA auxiliar de moderação: quando o motor está na zona cinzenta
+ * (ex.: "é um lixo" falado sobre um produto), o classificador precisa ver a
+ * conversa para saber se é reclamação ou ofensa dirigida. A mensagem atual
+ * já está no cache (`messageCreate` chama `add` antes da moderação), por
+ * isso o id precisa ser excluída explicitamente.
+ */
+function recentes(channelId, limite = 5, antesDeId = null) {
+    if (!channelId) return [];
+    const n = Math.max(1, Math.min(10, parseInt(limite, 10) || 5));
+    const lista = [];
+    for (const v of cache.values()) {
+        if (v.channelId !== String(channelId)) continue;
+        if (antesDeId && v.id === String(antesDeId)) continue;
+        lista.push(v);
+    }
+    lista.sort((a, b) => (a.ts || 0) - (b.ts || 0));
+    return lista.slice(-n).map(v => ({
+        id: v.id,
+        authorTag: v.authorTag,
+        content: v.content,
+        ts: v.ts
+    }));
+}
+
+module.exports = { add, update, get, size, recentes };

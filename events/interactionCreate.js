@@ -37,6 +37,7 @@ const commands = {
     close: require('../commands/ticket/close'),
     adicionar: require('../commands/ticket/adicionar'),
     ticket: require('../commands/ticket/ticket'),
+    userticket: require('../commands/ticket/userticket'),
     autointeraction: require('../commands/config/autointeraction'),
     maintenance: require('../commands/config/maintenance'),
     'ban-info': require('../commands/mod/ban-info'),
@@ -44,7 +45,8 @@ const commands = {
     slowmode: require('../commands/mod/slowmode'),
     lock: require('../commands/mod/lock'),
     unlock: require('../commands/mod/unlock'),
-    setup: require('../commands/config/setup')
+    setup: require('../commands/config/setup'),
+    poll: require('../commands/config/poll')
 };
 
 module.exports = {

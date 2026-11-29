@@ -365,21 +365,20 @@ function trechoEntre(src, inicio, fim) {
 
     await teste('[B24] RESPONDER_CANAL exige permissão', () => {
         const src = fs.readFileSync(path.join(RAIZ, 'managers/StaffLearner.js'), 'utf8');
-        const bloco = trechoEntre(src, 'EXIGEM_PERMISSAO', 'console.log(`⚡ Executando');
-        assert.ok(bloco, 'a lista de ações que exigem permissão sumiu');
-        assert.ok(/RESPONDER_CANAL/.test(bloco),
-            'RESPONDER_CANAL não está na lista de ações que exigem canModerate — ' +
-            'qualquer membro do canal de aprendizado manda o bot postar em ' +
-            'qualquer canal, com texto gerado por IA');
+        const acoes = fs.readFileSync(path.join(RAIZ, 'managers/StaffLearnerActions.js'), 'utf8');
+        assert.ok(/EXIGEM_PERMISSAO\s*=\s*Actions\.CATALOGO\.slice\(\)/.test(src),
+            'a lista de ações que exigem permissão sumiu');
+        assert.ok(/'RESPONDER_CANAL'/.test(acoes),
+            'RESPONDER_CANAL não está no catálogo de ações protegidas — ' +
+            'qualquer membro do canal de aprendizado manda o bot postar em outro canal');
     });
 
     await teste('[B24] RESPONDER_CANAL valida a guild do canal', () => {
-        const src = fs.readFileSync(path.join(RAIZ, 'managers/StaffLearner.js'), 'utf8');
+        const src = fs.readFileSync(path.join(RAIZ, 'managers/StaffLearnerActions.js'), 'utf8');
         const bloco = blocoCase(src, 'RESPONDER_CANAL');
         assert.ok(bloco, 'a ação RESPONDER_CANAL não existe mais');
-        assert.ok(/mainGuild/.test(bloco) && /guildId/.test(bloco),
-            'RESPONDER_CANAL procura o canal no cache global do client e envia — ' +
-            'sem comparar o guildId do canal com a guild principal');
+        assert.ok(/canalPorId\(alvo\)/.test(bloco) && /assertAlvoSeguro/.test(src),
+            'RESPONDER_CANAL precisa validar o guild do canal no servidor alvo');
     });
 
     // ================================================================
@@ -788,15 +787,21 @@ function trechoEntre(src, inicio, fim) {
     });
 
     await teste('[WARN] a escada de punição não pula degrau', () => {
-        // Com `=== 10`, um usuário que ia de 9 para 12 avisos nunca passava pelo
-        // mute de 1h e caía direto no de 6h. O pulo é alcançável: o filtro
+        // Com igualdade exata, um usuário que ia de 11 para 13 avisos
+        // nunca passava pelo mute de 15min. O pulo é alcançável: o filtro
         // pode pegar duas mensagens da mesma pessoa no mesmo segundo.
         const src = fs.readFileSync(path.join(RAIZ, 'managers/WarningManager.js'), 'utf8');
-        const igualdades = (src.match(/warns\.length\s*===/g) || []).length;
+        const igualdades = (src.match(/n\s*===\s*\d+/g) || []).length;
         assert.strictEqual(igualdades, 0,
             'a escada usa igualdade exata (===) — pulo de degrau desliga a punição');
-        assert.ok((src.match(/n\s*>=\s*\d+/g) || []).length >= 5,
-            'a escada precisa usar >= em cada degrau (10, 15, 20, 25, 30)');
+        const WM = require(path.join(RAIZ, 'managers/WarningManager'));
+        assert.deepStrictEqual(WM.ESCADA.map(d => d.avisos), [12, 16, 20, 24, 28, 32],
+            'limiares de avisos da escada mudaram');
+        assert.deepStrictEqual(WM.ESCADA.map(d => d.ms),
+            [900000, 1800000, 3600000, 10800000, 21600000, 86400000],
+            'tempos: 15min, 30min, 1h, 3h, 6h, 24h');
+        assert.ok(/if \(n < degrau\.avisos\) continue;/.test(src),
+            'a escada precisa tratar >= sem igualdade exata');
     });
 
     await teste('[WARN] punição automática não expulsa nem bane', () => {
@@ -817,7 +822,7 @@ function trechoEntre(src, inicio, fim) {
     });
 
     await teste('[WARN] /warnings não estoura o limite de campos do embed', () => {
-        // Discord aceita 25 campos. A escada vai a 30 avisos, então um usuário
+        // Discord aceita 25 campos. A escada vai a 32 avisos, então um usuário
         // no degrau máximo quebraria o comando — justo quando a staff
         // mais precisa do histórico.
         const src = fs.readFileSync(path.join(RAIZ, 'commands/mod/warnings.js'), 'utf8');

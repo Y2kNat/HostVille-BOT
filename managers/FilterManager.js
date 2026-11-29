@@ -191,10 +191,23 @@ class FilterManager {
   static async decide(text, opts = {}) {
     const base = await this.analyze(text, opts);
     if (config.MODERATION_AI_ALL) return base;
-    if (!base.requiresAI) return base;
+
+    // IA AUXILIAR, não decididora: o motor continua resolvendo os casos
+    // óbvios sem gasto. A IA só entra na zona cinzenta — quando o motor
+    // pediu revisão, quando a confiança é baixa, ou quando achou termo
+    // ofensivo dentro de reclamação de produto/auto-referência sem alvo
+    // de pessoa ("o iPhone 7 Plus é um lixo"). A decisão final da IA
+    // prevalece; se ela cair, fail-open (needs_review, nada punido).
+    const conf = typeof base.confidence === 'number' ? base.confidence : 1;
+    const flags = base.contextFlags || {};
+    const zonaCinza = base.decision === DECISION.NEEDS_REVIEW
+      || (base.flagged && conf <= (config.MODERATION_CONTEXT_CONFIDENCE || 0.5))
+      || (base.flagged && !flags.hasTarget && (flags.hasComplaintPattern || flags.isSelfReference));
+
+    if (!base.requiresAI && !zonaCinza) return base;
 
     const Classifier = require('./ModerationClassifier');
-    return Classifier.classifyAmbiguous(text, base, opts);
+    return Classifier.classifyMessage(text, base, opts);
   }
 
   /** Só uma decisão final pode punir. */

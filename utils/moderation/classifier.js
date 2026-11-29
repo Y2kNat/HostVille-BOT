@@ -30,7 +30,9 @@ const MATCH_TYPE_WEIGHT = {
     threat: WEIGHTS.threat,
     // BUG 7 camada 2: mesmo peso, mas o match é descartado antes se o
     // contexto for risada ou reclamação de sistema.
-    threatSoft: WEIGHTS.threat
+    threatSoft: WEIGHTS.threat,
+    hateSlur: WEIGHTS.hateSlur,
+    identity: WEIGHTS.identity
 };
 
 // tipo de match interno -> categoria do resultado
@@ -44,7 +46,9 @@ const MATCH_CATEGORY = {
     circumvention: CATEGORY.CIRCUMVENTION,
     ambiguous: CATEGORY.AMBIGUOUS_TERM,
     threat: CATEGORY.AGGRESSION,
-    threatSoft: CATEGORY.AGGRESSION
+    threatSoft: CATEGORY.AGGRESSION,
+    hateSlur: CATEGORY.SLUR,
+    identity: CATEGORY.HARASSMENT
 };
 
 function severityFromScore(score) {
@@ -93,7 +97,13 @@ function classify({ matches, context, techniques, circumventionWeight }) {
     // destinatário, NÃO é detectado. Todo verbo nu sem alvo tem leitura
     // legítima em português, e errar aqui é errar contra usuário innocent.
     const matchesEfetivos = matches.filter(m => {
-        if (m.category !== 'threatSoft') return true;
+        if (m.category !== 'threatSoft') {
+            // "ele é gay", "minha amiga é lésbica", "ela é trans" são
+            // afirmações de identidade, não ofensa. Só entra no score
+            // quando há marcador de agressão junto ("seu gay de merda").
+            if (m.category === 'identity' && !context.hasAggressionMarker) return false;
+            return true;
+        }
         if (context.isLaughter || context.isHumor) return false;
         if (context.hasComplaint) return false;
         if (!context.hasTarget) return false;
@@ -165,6 +175,7 @@ function classify({ matches, context, techniques, circumventionWeight }) {
         reasons.push(context.hasAggressionMarker ? REASON.SHORT_TERM_WITH_CONTEXT : REASON.SHORT_TERM_NO_CONTEXT);
     }
     if (cats.has('threat') || cats.has('threatSoft')) reasons.push(REASON.THREAT_MARKER);
+    if (cats.has('hateSlur')) reasons.push('hate_slur');
     if (cats.has('ambiguous')) {
         reasons.push(context.hasAggressionMarker || context.hasTarget
             ? REASON.AMBIGUOUS_RESOLVED_BY_CONTEXT
@@ -231,7 +242,7 @@ function classify({ matches, context, techniques, circumventionWeight }) {
         !context.isLaughter && !context.isQuoted && !context.isTechnical;
 
     // Se um termo forte já casou, não precisa de IA.
-    const hasStrong = cats.has('illegal') || cats.has('directInsult') || cats.has('hardBlock') || cats.has('threat');
+    const hasStrong = cats.has('illegal') || cats.has('directInsult') || cats.has('hardBlock') || cats.has('threat') || cats.has('hateSlur');
     const requiresAI = ambiguousUnresolved && !hasStrong;
 
     // confiança final: maior match + bônus, limitada a 0.99
@@ -266,6 +277,7 @@ function classify({ matches, context, techniques, circumventionWeight }) {
 /** Categoria dominante por prioridade, não por ordem de aparecimento. */
 function dominantCategory(cats, context) {
     if (cats.has('illegal')) return CATEGORY.ILLEGAL_CONTENT;
+    if (cats.has('hateSlur')) return CATEGORY.SLUR;
     if (cats.has('hardBlock')) return CATEGORY.AGGRESSIVE_PHRASE;
     if (cats.has('directInsult')) return CATEGORY.PERSONAL_INSULT;
     // BUG 7: ameaça acima de insulto na dominante. Se a frase tem os dois
@@ -275,6 +287,7 @@ function dominantCategory(cats, context) {
     if (cats.has('profanity')) return CATEGORY.PROFANITY;
     if (cats.has('shortSensitive')) return CATEGORY.PROFANITY;
     if (cats.has('circumvention')) return CATEGORY.CIRCUMVENTION;
+    if (cats.has('identity')) return CATEGORY.HARASSMENT;
     if (cats.has('contextual')) {
         return context.hasTarget ? CATEGORY.PERSONAL_INSULT : CATEGORY.HARASSMENT;
     }

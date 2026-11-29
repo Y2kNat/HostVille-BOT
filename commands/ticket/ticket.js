@@ -1,11 +1,11 @@
-const { SlashCommandBuilder, PermissionFlagsBits } = require('discord.js');
+const { SlashCommandBuilder } = require('discord.js');
 const TicketManager = require('../../managers/TicketManager');
+const { podeGerenciarTicket } = require('../../utils/ticketPermissions');
 
 module.exports = {
     data: new SlashCommandBuilder()
         .setName('ticket')
         .setDescription('🎓 Criar um ticket de atendimento para um usuário')
-        .setDefaultMemberPermissions(PermissionFlagsBits.ManageChannels)
         .addUserOption(option =>
             option.setName('usuario')
                 .setDescription('Usuário para abrir o atendimento')
@@ -16,6 +16,12 @@ module.exports = {
                 .setRequired(true)),
 
     async execute(interaction) {
+        if (!podeGerenciarTicket(interaction.member)) {
+            return interaction.reply({
+                content: '❌ Sem permissão: é preciso ser Administrador ou ter o cargo de tickets.',
+                flags: 64
+            });
+        }
         const targetUser = interaction.options.getUser('usuario');
         const motivo = interaction.options.getString('motivo');
 

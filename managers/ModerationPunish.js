@@ -10,11 +10,14 @@ async function apply(message, foundWord, modResult) {
     let roastAtivo = process.env.PROFANITY_AI_ROAST === 'true';
     try { roastAtivo = Features.ligadoSync('roast', 'global'); } catch (e) {}
 
+    // ISONOMIA: a staff passa pela MESMA detecção e pelo MESMO registro de
+    // qualquer membro. Não há mais `return reason:'staff'`. Como a escada
+    // automática está desligada (punicao_auto=false), ninguém é punido de
+    // fato — mas o log não esconde mais o que a staff escreveu.
     logModeration('Palavras ofensivas detectadas', message.author, message.content, message.channel,
         `${foundWord || 'desconhecida'} [${modResult.category}/${modResult.severity} conf=${modResult.confidence} via=${modResult.aiStatus}]` +
-        `${staffOuAdmin ? ' (staff/admin: SEM PUNICAO)' : ''}`);
+        `${staffOuAdmin ? ' (staff/admin: MESMA REGRA)' : ''}`);
 
-    if (staffOuAdmin) return { punished: false, reason: 'staff' };
     if (roastAtivo) return { punished: false, reason: 'roast' };
 
     if (!Features.ligadoSync('punicao_auto', message.guild.id)) {

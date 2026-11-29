@@ -94,23 +94,29 @@ ${antiInventionBlock()}`;
                 });
                 rememberTurn(message.channel.id, message.author.username, msg, response);
             } else {
-                await replyOrEdit(thinking, message.channel, { content: `🤔 Não consegui confirmar essa informação com confiança. <@&${FALLBACK_ROLE_ID}> vai responder! 🦾`, embeds: [] });
-                const { logWarn } = require('../utils/logger');
-                logWarn(`🎫 Ticket sem resposta válida | pergunta="${String(msg).slice(0, 80)}" | por=${message.author.tag}`);
-                try {
-                    const conn = await db.getConnection(session.guildId);
-                    if (conn?.staffChannelId) {
-                        const staffChannel = message.channel.guild?.channels?.cache?.get(conn.staffChannelId);
-                        if (staffChannel) {
-                            await staffChannel.send({ embeds: [
-                                new EmbedBuilder().setColor(0x5865F2)
-                                    .setTitle('🎓 Nova Pergunta no Atendimento')
-                                    .setDescription(`**Usuário:** ${message.author}\n**Ticket:** ${message.channel}\n**Pergunta:** ${msg}\n\n<@&${FALLBACK_ROLE_ID}>`)
-                                    .setTimestamp()
-                            ]});
+                const TM = require('./TicketManager');
+                if (TM.jaEnviouFallback(message.channel.id)) {
+                    require('../utils/logger').logInfo(`🎫 Ticket atendimento: fallback já enviado, silêncio | canal=${message.channel.id}`);
+                } else {
+                    TM.marcarFallbackEnviado(message.channel.id);
+                    await replyOrEdit(thinking, message.channel, { content: `🤔 Não consegui confirmar essa informação com confiança. <@&${FALLBACK_ROLE_ID}> vai responder! 🦾`, embeds: [] });
+                    const { logWarn } = require('../utils/logger');
+                    logWarn(`🎫 Ticket sem resposta válida | pergunta="${String(msg).slice(0, 80)}" | por=${message.author.tag}`);
+                    try {
+                        const conn = await db.getConnection(session.guildId);
+                        if (conn?.staffChannelId) {
+                            const staffChannel = message.channel.guild?.channels?.cache?.get(conn.staffChannelId);
+                            if (staffChannel) {
+                                await staffChannel.send({ embeds: [
+                                    new EmbedBuilder().setColor(0x5865F2)
+                                        .setTitle('🎓 Nova Pergunta no Atendimento')
+                                        .setDescription(`**Usuário:** ${message.author}\n**Ticket:** ${message.channel}\n**Pergunta:** ${msg}\n\n<@&${FALLBACK_ROLE_ID}>`)
+                                        .setTimestamp()
+                                ]});
+                            }
                         }
-                    }
-                } catch (e) {}
+                    } catch (e) {}
+                }
             }
         } catch (e) {
             console.error('❌ ERRO no process de atendimento:', e);

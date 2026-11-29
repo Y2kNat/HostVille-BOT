@@ -20,6 +20,10 @@ const { REASON } = require('./constants');
 
 /** Escapa um termo para uso dentro de RegExp montado por concatenação. */
 const escapeRe = (s) => String(s).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+// As regex abaixo rodam sobre `tk.merged`, que já vem SEM acento. Marcadores
+// como "não sou" e "está" precisam ser normalizados na compilação, senão
+// "não sou tão burra" escapa do gate de auto-referência (medido nos logs).
+const semAcento = (s) => String(s).normalize('NFD').replace(/[\u0300-\u036f]/g, '');
 
 // Precompila: são listas fixas, não vale reprocessar por mensagem.
 // As 7 primeiras entradas de quote são os próprios sinais de citação.
@@ -38,6 +42,21 @@ const QUOTE_WORDS_RE = new RegExp(
 const TECH_RE = new RegExp('\\b(' + rules.contextSuppressors.technical.map(escapeRe).join('|') + ')\\b', 'i');
 const HUMOR_RE = new RegExp('(' + rules.contextSuppressors.humor.map(escapeRe).join('|') + ')', 'i');
 
+// ── RECLAMAÇÃO DE OBJETO (calibrado com frases reais dos logs) ─────────────
+// Não é whitelist de palavra solta: exige a CONSTRUÇÃO
+//   <objeto> ... <cópula> ... <artigo/intensificador>
+// "roblox é mt lixo" casa; "o desgrama apagou os carros" não casa;
+// "carro, seu lixo" não casa (e é barrado pelo gate de alvo de pessoa).
+const OBJETOS_RE = new RegExp('\\b(' + rules.complaintObjects.map(s => escapeRe(semAcento(s))).join('|') + ')\\b', 'iu');
+const COMPLAINT_PATTERN_RE = new RegExp(
+    '\\b(' + rules.complaintObjects.map(s => escapeRe(semAcento(s))).join('|') + ')\\b' +
+    '[^.!?\\n]{0,60}?\\b(' + [...rules.complaintCopulas, 'era', 'eram', 'sao', 'foram'].map(s => escapeRe(semAcento(s))).join('|') + ')\\b' +
+    '[^.!?\\n]{0,30}?\\b(' + rules.complaintIntensifiers.map(s => escapeRe(semAcento(s))).join('|') + ')\\b', 'iu');
+const SELF_REF_RE = new RegExp('\\b(' + rules.selfReferenceMarkers.map(s => escapeRe(semAcento(s))).join('|') + ')\\b', 'iu');
+// "Me chamou de desgramado" é RELATO de ofensa, não ofensa dirigida.
+// Medido nos logs: a frase virava warn por fuzzy desgramado ~ desgraçado.
+const CHAMOU_DE_RE = /\b(chamou de|chamado de|me chamou|chamou-me|chamou ele de|chamou ela de|chamou o de|chamou a de)\b/iu;
+
 // BUG 6: em português BR, "fds", "prr", "tnc", "vsf", "cu", "caralho" são
 // EXCLAMAÇÃO na maioria das vezes. Medido: "fds que coisa" = medium 0.48,
 // "tnc mano" = high 0.59, "vsf mano" = high 0.75, "caralho mano" = high
@@ -48,7 +67,7 @@ const HUMOR_RE = new RegExp('(' + rules.contextSuppressors.humor.map(escapeRe).j
 // A diferença é o que vem DEPOIS: "seu fdp" é insulto dirigido; "fds que
 // coisa" é explosão. Sem sinal de alvo nem deagnesco, o termo curto é
 // exclamação pura e não pode punir.
-const SINAL_ALVO_FORTE_RE = /\b(vc|voce|voces|vcs|tu|ele|ela|eles|elas|aquele|aquela|fulano|mim|contigo)\b/iu;
+const SINAL_ALVO_FORTE_RE = /\b(vc|voce|voces|vcs|tu|ele|ela|eles|elas|fulano|mim|contigo)\b/iu;
 const RP_RE = new RegExp('\\b(' + rules.contextSuppressors.roleplay.map(escapeRe).join('|') + ')\\b', 'iu');
 const MARKER_RE = new RegExp('(^|[^\\p{L}\\p{N}])(' + rules.aggressionMarkers.map(escapeRe).join('|') + ')([^\\p{L}\\p{N}]|$)', 'iu');
 
@@ -56,7 +75,24 @@ const MARKER_RE = new RegExp('(^|[^\\p{L}\\p{N}])(' + rules.aggressionMarkers.ma
 // BUG 7: 'mim' e 'contigo' entraram porque a camada de ameaça sem objeto
 // decide por alvo de pessoa, e 'some de mim' / 'fica comigo' têm alvo sem
 // pronome possessivo.
-const TARGET_RE = /\b(vc|voce|voces|vcs|tu|seu|seua|seus|suas|ele|ela|eles|elas|aquele|aquela|aqueles|aquelas|fulano|otario|otaria|idiota|burro|mentira|inutil|fraco|mim|contigo|conosco)\b/iu;
+const TARGET_RE = /\b(vc|voce|voces|vcs|tu|seu|seua|seus|suas|ele|ela|eles|elas|fulano|pessoa|pessoas|individuo|otario|otaria|idiota|burro|mentira|inutil|fraco|mim|contigo|conosco)\b/iu;
+// TARGET_RE inclui os PRÓPRIOS termos do dicionário (burro, idiota,
+// otario...) para calibrar peso. Isso é útil para o score, mas ERRADO como
+// gate de "há uma pessoa sendo atacada": em "meu irmão falou que eu sou um
+// burro" o `burro` fechava o gate e a auto-referência não era suprimida
+// (medido no teste em tempo real, 28/11). Para o gate usamos só pronomes
+// e possessivos — evidência real de alvo, nunca o insulto em si.
+const ALVO_PESSOA_RE = /\b(vc|voce|voces|vcs|tu|seu|seua|seus|suas|ele|ela|eles|elas|fulano|mim|contigo|conosco)\b/iu;
+// "aquele app", "aquela reclamação" são demonstrativos de OBJETO, não de
+// pessoa. Mantidos no TARGET_RE (para peso), mas fora do gate de alvo.
+// Também remove locutor ("ele disse que...") e oração relativa ("o livro
+// que ele indicou...") — medido nas 100 frases de 28/11.
+function limparLocutor(texto) {
+    return String(texto || '')
+        .replace(/^\s*(ele|ela|eles|elas)\s+(disse|falou|relatou|comentou|escreveu|mandou)\b/giu, ' ')
+        .replace(/\b(que|disse que|falou que|dizendo que)\s+(ele|ela|eles|elas)\b/giu, ' ');
+}
+function alvoPessoaReal(texto) { return ALVO_PESSOA_RE.test(limparLocutor(texto)); }
 
 // BUG 3: "seu"/"sua" estão em aggressionMarkers E em TARGET_RE, e é essa
 // duplicidade que produz o falso positivo.
@@ -146,7 +182,8 @@ function analyze(original, normalized) {
 
     QUOTE_PUNCT_RE.lastIndex = 0;
     const isQuoted = QUOTE_PUNCT_RE.test(raw) || QUOTE_PUNCT_RE.test(haystack)
-        || (isDocFrame && QUOTE_WORDS_RE.test(haystack));
+        || (isDocFrame && QUOTE_WORDS_RE.test(haystack))
+        || CHAMOU_DE_RE.test(raw) || CHAMOU_DE_RE.test(haystack);
     const isTechnical = TECH_RE.test(haystack) && isDocFrame;
     const isHumor = HUMOR_RE.test(haystack);
     const isLaughter = HUMOR_RE.test(haystack) || LAUGH_EMOJI.test(String(original || '')) || /k{3,}/i.test(String(original || ''));
@@ -154,6 +191,10 @@ function analyze(original, normalized) {
     const hasTarget = TARGET_RE.test(haystack);
     const hasCopula = COPULA_RE.test(haystack);
     const hasComplaint = COMPLAINT_RE.test(haystack);
+    const hasComplaintObject = OBJETOS_RE.test(haystack);
+    const hasComplaintPatternRaw = COMPLAINT_PATTERN_RE.test(haystack);
+    const isSelfReferenceRaw = SELF_REF_RE.test(haystack)
+        && (COPULA_RE.test(haystack) || /\b(sentindo|achou|achei|parecer)\b/iu.test(haystack));
     const hasMoney = MONEY_RE.test(haystack);
     const isRoleplay = RP_RE.test(haystack);
     MARKER_RE.lastIndex = 0;
@@ -166,7 +207,7 @@ function analyze(original, normalized) {
     const temMarcadorCru = MARKER_RE.test(haystack);
     const temContextoDeSistema = COMPLAINT_RE.test(haystack);
     const temPossessivo = /\b(seu|seus|seua|suas)\b/i.test(haystack);
-    const temPessoaForte = SINAL_ALVO_FORTE_RE.test(haystack);
+    const temPessoaForte = SINAL_ALVO_FORTE_RE.test(limparLocutor(haystack));
     // O marcador de "seu/sua" só é tratamento de pessoa quando o objeto é
     // pessoa. Com objeto de sistema e sem outro alvo, é posse de coisa.
     //
@@ -192,6 +233,19 @@ function analyze(original, normalized) {
     if (hasTarget) add('has_target', +0.15);
     if (hasCopula) add('copula', +0.08);
     if (hasAggressionMarker) add('aggression_marker', +0.20);
+
+    // Reclamação de produto e auto-referência só valem quando NÃO existe
+    // alvo de pessoa em NENHUM ponto da mensagem. É o anti-bypass: quem
+    // escreve "coloquei o carro, seu lixo" não ganha perdão por causa do
+    // carro — o "seu" cancela a whitelist inteira. O mesmo vale para
+    // "roblox é mt lixo": sem alvo, a construção de reclamação derruba
+    // a severidade e a decisão vira needs_review (a IA auxiliar decide).
+    const semAlvoDePessoa = !temPessoaForte && !alvoPessoaReal(haystack);
+    const hasComplaintPattern = hasComplaintPatternRaw && semAlvoDePessoa;
+    const isSelfReference = isSelfReferenceRaw && semAlvoDePessoa;
+    if (hasComplaintPattern) add('complaint_pattern', -0.40);
+    else if (hasComplaintObject && semAlvoDePessoa) add('complaint_object', -0.20);
+    if (isSelfReference) add('self_reference', -0.40);
     // BUG 6: `isExclamation` é exposto como booleano e NÃO entra como peso.
     // Primeira tentativa foi um peso -0.18 aqui, e ela media errado: o
     // peso não sabe se o match veio de token exato ou de fuzzy, então
@@ -202,6 +256,7 @@ function analyze(original, normalized) {
 
     return {
         hasTarget, hasCopula, hasComplaint, hasMoney,
+        hasComplaintObject, hasComplaintPattern, isSelfReference,
         isQuoted, isTechnical, isHumor, isLaughter, isLexical, isRoleplay,
         isDocFrame,
         hasAggressionMarker,

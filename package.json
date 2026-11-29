@@ -1,6 +1,6 @@
 {
   "name": "hostville-bot",
-  "version": "7.0.0",
+  "version": "7.5.0",
   "description": "Bot de Moderacao Completo - HostVille",
   "main": "index.js",
   "scripts": {

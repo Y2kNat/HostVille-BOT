@@ -17,7 +17,7 @@ module.exports = {
     // Bot
     TOKEN: process.env.TOKEN,
     BOT_NAME: 'HostVille • BOT',
-    BOT_VERSION: '7.0.0',
+    BOT_VERSION: '7.5.0',
     BOT_COLOR: '#341539',
 
     // Canais
@@ -266,7 +266,22 @@ module.exports = {
     MODERATION_API_KEY: (MODERATION_API_KEYS.length ? MODERATION_API_KEYS : KILO_API_KEYS)[0] || '',
     MODERATION_FALLBACK_MODEL: process.env.MODERATION_FALLBACK_MODEL || '',
     MODERATION_AI_ALL: String(process.env.MODERATION_AI_ALL ?? 'true').toLowerCase() !== 'false',
+    // IA auxiliar de contexto: só é chamada na zona cinzenta do motor
+    // (needs_review, ou confiança <= este valor). O resto é decidido
+    // localmente, sem custo de API — a comunidade não para de mensagear.
+    MODERATION_CONTEXT_CONFIDENCE: parseFloat(process.env.MODERATION_CONTEXT_CONFIDENCE) || 0.5,
+    // Teto por HORA. A chave do gateway suporta no máximo ~200 chamadas/h;
+    // estourando, o caso ambíguo só vai para o log (sem punição).
+    MODERATION_AI_HOURLY_LIMIT: Math.max(1, parseInt(process.env.MODERATION_AI_HOURLY_LIMIT) || 200),
+    MODERATION_HISTORY_MESSAGES: Math.max(0, Math.min(10, parseInt(process.env.MODERATION_HISTORY_MESSAGES) || 5)),
     MODERATION_CONCURRENCY: Math.max(1, parseInt(process.env.MODERATION_CONCURRENCY) || 4),
+
+    // Canal dev (entrada dos pedidos): toda ação mira SOMENTE este guild.
+    // O servidor de staff é apenas origem da mensagem, nunca alvo.
+    STAFFLEARNER_GUILD_ID: (process.env.STAFFLEARNER_GUILD_ID || '928614664840052757').trim(),
+    STAFFLEARNER_BLOCKED_GUILDS: (process.env.STAFFLEARNER_BLOCKED_GUILDS || '1519076712413925416')
+        .split(',').map(s => s.trim()).filter(Boolean),
+    STAFFLEARNER_COOLDOWN_MS: Math.max(0, parseInt(process.env.STAFFLEARNER_COOLDOWN_MS) || 3000),
     MODERATION_IMAGE_CHECK: String(process.env.MODERATION_IMAGE_CHECK ?? 'true').toLowerCase() !== 'false',
     MODERATION_MIN_SEVERITY: process.env.MODERATION_MIN_SEVERITY || 'medium',
     MODERATION_TIMEOUT_MS: parseInt(process.env.MODERATION_TIMEOUT_MS) || 30000,
