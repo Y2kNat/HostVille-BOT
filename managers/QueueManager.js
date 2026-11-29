@@ -5,6 +5,8 @@ const path = require('path');
 const { EmbedBuilder } = require('discord.js');
 
 const QUEUE_FILE = path.join(__dirname, '..', 'data', 'responseQueue.json');
+// Estado de travamento: enquanto existir, o loop NÃO drena a fila.
+const PAUSE_FILE = path.join(__dirname, '..', 'data', 'queue.paused');
 
 /**
  * Fila de respostas persistida em JSON (data/responseQueue.json).
@@ -104,6 +106,18 @@ class QueueManager {
     static size() { return this.load().length; }
 
     static clearAll() { this.save([]); }
+
+    static isPaused() { return fs.existsSync(PAUSE_FILE); }
+
+    static setPaused(pausado) {
+        try {
+            if (pausado) fs.writeFileSync(PAUSE_FILE, JSON.stringify({ desde: Date.now() }));
+            else if (fs.existsSync(PAUSE_FILE)) fs.unlinkSync(PAUSE_FILE);
+        } catch (e) {
+            console.error('QueueManager: erro ao mudar estado da fila:', e.message);
+        }
+        return this.isPaused();
+    }
 
     static remove(id) {
         this.save(this.load().filter(i => i.id !== id));
@@ -392,6 +406,8 @@ class QueueManager {
             try {
                 // Manutenção ativa → pausa a fila (entradas ficam pendentes)
                 if (require('./MaintenanceManager').isEnabled()) return;
+                // Travamento explícito da fila pelo dono.
+                if (this.isPaused()) return;
 
                 const items = this.load();
                 if (items.length === 0) return;

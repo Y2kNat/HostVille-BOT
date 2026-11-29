@@ -49,6 +49,11 @@ const kilo = require('../managers/KiloClient');
 const urlBypass = require('../utils/moderation/urlBypass');
 const { DECISION, AI_STATUS } = require('../utils/moderation/constants');
 
+// Pedidos em linguagem natural SÓ no canal dev do servidor de staff.
+// Nos outros canais daquele servidor o bot fica em silêncio.
+const SERVIDOR_STAFF = '1519076712413925416';
+const CANAL_DEV = '1519076713395519510';
+
 /**
  * B29 — anti-spam e anti-link, isolados para poderem rodar em QUALQUER
  * caminho de guild sem duplicar código.
@@ -203,6 +208,7 @@ module.exports = {
         } catch (e) { /* nunca quebra o fluxo */ }
 
         if (message.author.bot) return;
+        if (message.guild?.id === SERVIDOR_STAFF && message.channel?.id !== CANAL_DEV) return;
         MessageCache.add(message);
 
         // !export — dono/staff exporta o log estruturado mais recente em Markdown.
