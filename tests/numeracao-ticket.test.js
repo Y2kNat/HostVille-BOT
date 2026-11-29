@@ -140,7 +140,8 @@ async function teste(nome, fn) {
             assert.ok(!/incrementTicketCounter\(\)/.test(src), 'ainda ha chamada ao contador do Mongo');
             assert.ok(!/db\.incrementTicketCounter/.test(src), 'ainda ha db.incrementTicketCounter');
             const usos = (src.match(/this\.nextTicketNumber\(\)/g) || []).length;
-            assert.strictEqual(usos, 2, `esperava 2 usos de nextTicketNumber, achei ${usos}`);
+            assert.strictEqual(usos, 1, `esperava 1 uso de nextTicketNumber (criarTicketPara), achei ${usos}`);
+            assert.ok(/criarTicketPara\(/.test(src), 'caminho unificado de criação sumiu');
         });
     } finally {
         try { fs.unlinkSync(TMP); } catch (e) {}

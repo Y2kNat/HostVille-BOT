@@ -37,6 +37,7 @@ const commands = {
     close: require('../commands/ticket/close'),
     adicionar: require('../commands/ticket/adicionar'),
     ticket: require('../commands/ticket/ticket'),
+    userticket: require('../commands/ticket/userticket'),
     autointeraction: require('../commands/config/autointeraction'),
     maintenance: require('../commands/config/maintenance'),
     'ban-info': require('../commands/mod/ban-info'),

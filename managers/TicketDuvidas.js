@@ -92,11 +92,17 @@ class TicketDuvidas {
                 });
                 rememberTurn(message.channel.id, message.author.username, msg, response);
             } else {
-                await replyOrEdit(thinking, message.channel, { content: `🤔 Não consegui confirmar essa informação com confiança. <@&${FALLBACK_ROLE_ID}> vai responder! 🦾`, embeds: [] });
-                const { logWarn } = require('../utils/logger');
-                logWarn(`🎫 Ticket duvidas sem resposta válida | pergunta="${String(msg).slice(0, 80)}" | por=${message.author.tag}`);
-                const conn = await db.getConnection(session.guildId);
-                if (conn?.staffRoleId) await message.channel.send(`<@&${conn.staffRoleId}>`);
+                const TM = require('./TicketManager');
+                if (TM.jaEnviouFallback(message.channel.id)) {
+                    require('../utils/logger').logInfo(`🎫 Ticket duvidas: fallback já enviado, silêncio | canal=${message.channel.id}`);
+                } else {
+                    TM.marcarFallbackEnviado(message.channel.id);
+                    await replyOrEdit(thinking, message.channel, { content: `🤔 Não consegui confirmar essa informação com confiança. <@&${FALLBACK_ROLE_ID}> vai responder! 🦾`, embeds: [] });
+                    const { logWarn } = require('../utils/logger');
+                    logWarn(`🎫 Ticket duvidas sem resposta válida | pergunta="${String(msg).slice(0, 80)}" | por=${message.author.tag}`);
+                    const conn = await db.getConnection(session.guildId);
+                    if (conn?.staffRoleId) await message.channel.send(`<@&${conn.staffRoleId}>`);
+                }
             }
         } catch (e) {
             console.error('❌ ERRO no process de duvidas:', e);

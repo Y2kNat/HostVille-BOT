@@ -37,6 +37,7 @@ const commands = [
     require('../commands/ticket/ticketsetup').data,
     require('../commands/ticket/close').data,
     require('../commands/ticket/ticket').data,
+    require('../commands/ticket/userticket').data,
     require('../commands/ticket/adicionar').data,
     require('../commands/config/maintenance').data,
     require('../commands/config/setup').data,

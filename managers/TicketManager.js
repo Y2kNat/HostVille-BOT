@@ -345,6 +345,24 @@ class TicketManager {
     }
 
     /**
+     * Fallback "não sei responder": uma vez por ticket, gravado no registro
+     * do canal. Sobrevive a restart porque ticketChannels.json é a fonte.
+     */
+    static jaEnviouFallback(channelId) {
+        const reg = loadTicketChannels()[String(channelId)];
+        return !!(reg && reg.fallbackEnviado === true);
+    }
+
+    static marcarFallbackEnviado(channelId) {
+        const channels = loadTicketChannels();
+        const reg = channels[String(channelId)];
+        if (!reg) return false;
+        reg.fallbackEnviado = true;
+        saveTicketChannels(channels);
+        return true;
+    }
+
+    /**
      * Apaga o registro do ticket quando o canal não existe mais.
      * NÃO devolve o número: ticketCounter.json só cresce.
      */
@@ -541,9 +559,16 @@ class TicketManager {
         return true;
     }
 
-    static async createTicket(interaction, category) {
+    /**
+     * Caminho ÚNICO de criação: qualquer categoria, para o próprio autor ou
+     * para outro usuário (`opts.usuario`). Frontends (/ticket, /userticket,
+     * StaffLearner, InteractionManager) só adaptam a interaction.
+     */
+    static async criarTicketPara(interaction, category, opts = {}) {
         const guild = interaction.guild;
-        const user = interaction.user;
+        const staff = interaction.user;
+        const user = opts.usuario || staff;
+        const motivo = opts.motivo || null;
         const connection = await db.getConnection(guild.id);
         if (!connection) {
             if (interaction.deferred) return interaction.editReply({ content: '❌ Sistema não configurado.' });
@@ -551,26 +576,30 @@ class TicketManager {
         }
 
         const ticketNumber = this.nextTicketNumber();
-        const categoryNames = { denuncias: 'denuncia', suporte: 'suporte', duvidas: 'duvida' };
+        const categoryNames = { denuncias: 'denuncia', suporte: 'suporte', duvidas: 'duvida', atendimento: 'atendimento' };
         const shortName = categoryNames[category] || category;
         const channelName = `🎫・${shortName}-${ticketNumber.toString().padStart(4, '0')}`;
 
         try {
+            const sobrewrites = [
+                { id: guild.roles.everyone.id, deny: [PermissionFlagsBits.ViewChannel] },
+                { id: user.id, allow: [PermissionFlagsBits.ViewChannel, PermissionFlagsBits.SendMessages, PermissionFlagsBits.ReadMessageHistory] }
+            ];
+            if (connection?.staffRoleId) {
+                sobrewrites.push({
+                    id: connection.staffRoleId,
+                    allow: [PermissionFlagsBits.ViewChannel, PermissionFlagsBits.SendMessages, PermissionFlagsBits.ReadMessageHistory]
+                });
+            }
             const ticketChannel = await guild.channels.create({
-                name: channelName,
-                type: ChannelType.GuildText,
-                parent: '1466936076366118912',
-                permissionOverwrites: [
-                    { id: guild.roles.everyone.id, deny: [PermissionFlagsBits.ViewChannel] },
-                    { id: user.id, allow: [PermissionFlagsBits.ViewChannel, PermissionFlagsBits.SendMessages, PermissionFlagsBits.ReadMessageHistory] }
-                ]
+                name: channelName, type: ChannelType.GuildText,
+                parent: '1466936076366118912', permissionOverwrites: sobrewrites
             });
 
             await db.addTicket(ticketChannel.id, {
                 guildId: guild.id, channelId: ticketChannel.id, userId: user.id,
                 category, number: ticketNumber, createdAt: Date.now(), status: 'open', claimedBy: null
             });
-
             await this.registerTicketChannel(ticketChannel.id, {
                 guildId: guild.id, userId: user.id,
                 category, number: ticketNumber, createdAt: Date.now()
@@ -580,29 +609,28 @@ class TicketManager {
                 new ButtonBuilder().setCustomId('ticket_close').setLabel('Fechar Ticket').setStyle(ButtonStyle.Danger).setEmoji('🔒'),
                 new ButtonBuilder().setCustomId('ticket_claim').setLabel('Assumir').setStyle(ButtonStyle.Primary).setEmoji('🙋')
             );
-
             const roleMention = connection?.staffRoleId ? `<@&${connection.staffRoleId}>` : '';
-            await ticketChannel.send({ content: `${user} ${roleMention}`, components: [buttons] });
+            const conteudo = { content: `${user} ${roleMention}`, components: [buttons] };
+            if (motivo) {
+                conteudo.embeds = [new EmbedBuilder()
+                    .setColor(0x5865F2).setTitle('🎓 Atendimento Aberto')
+                    .setDescription(`**Staff:** ${staff}\n**Motivo:** ${motivo}`).setTimestamp()];
+            }
+            await ticketChannel.send(conteudo);
             await this.startAutoAttendant(ticketChannel, user, guild.id);
-            
+
             await this.logTicketOpen(guild, {
-                number: ticketNumber,
-                channelName: ticketChannel.name,
-                channelId: ticketChannel.id,
-                guildId: guild.id,
-                category,
-                userId: user.id,
-                createdAt: Date.now(),
-            });
+                number: ticketNumber, channelName: ticketChannel.name, channelId: ticketChannel.id,
+                guildId: guild.id, category, userId: user.id, createdAt: Date.now()
+            }, { staffId: staff.id, motivo });
 
-            sendLog('🎫 Ticket #' + String(ticketNumber).padStart(4, '0') + ' criado por ' + user.username + ' | ' + category, 'info', 'tickets');
+            const rotulo = { suporte: 'Suporte', duvidas: 'Dúvidas', denuncias: 'Denúncia', atendimento: 'Atendimento' }[category] || category;
+            sendLog(`🎫 ${rotulo} #${String(ticketNumber).padStart(4, '0')} criado por ${staff.tag} para ${user.tag} | ${category}`, 'info', 'tickets');
 
-            const msg = { content: `✅ Ticket criado: ${ticketChannel}` };
+            const msg = { content: `✅ Ticket criado: ${ticketChannel}`, flags: 64 };
             if (interaction.deferred) return interaction.editReply(msg);
-            return interaction.reply({ ...msg, flags: 64 });
+            return interaction.reply(msg);
         } catch (error) {
-            // se o ticket não chegou a ser registrado, o número reservado
-            // volta para o contador (senão a contagem pula um número)
             if (!this.isTicketRegistered(ticketNumber)) this.releaseTicketNumber(ticketNumber);
             console.error('❌ ERRO TICKET:', error.message);
             sendLog('❌ Erro ao criar ticket: ' + error.message, 'error', 'system');
@@ -610,6 +638,10 @@ class TicketManager {
             if (interaction.deferred) return interaction.editReply(msg);
             return interaction.reply({ ...msg, flags: 64 });
         }
+    }
+
+    static async createTicket(interaction, category) {
+        return this.criarTicketPara(interaction, category, { usuario: interaction.user });
     }
 
     static async startAutoAttendant(channel, user, guildId) {
@@ -1211,79 +1243,7 @@ class TicketManager {
     }
 
     static async createTicketForUser(interaction, targetUser, motivo) {
-        const guild = interaction.guild;
-        const staff = interaction.user;
-        const connection = await db.getConnection(guild.id);
-        if (!connection) {
-            if (interaction.deferred) return interaction.editReply({ content: '❌ Sistema não configurado.' });
-            return interaction.reply({ content: '❌ Sistema não configurado.', flags: 64 });
-        }
-
-        const ticketNumber = this.nextTicketNumber();
-        const channelName = `🎫・atendimento-${ticketNumber.toString().padStart(4, '0')}`;
-
-        try {
-            const ticketChannel = await guild.channels.create({
-                name: channelName,
-                type: ChannelType.GuildText,
-                parent: '1466936076366118912',
-                permissionOverwrites: [
-                    { id: guild.roles.everyone.id, deny: [PermissionFlagsBits.ViewChannel] },
-                    { id: targetUser.id, allow: [PermissionFlagsBits.ViewChannel, PermissionFlagsBits.SendMessages, PermissionFlagsBits.ReadMessageHistory] },
-                    { id: connection?.staffRoleId, allow: [PermissionFlagsBits.ViewChannel, PermissionFlagsBits.SendMessages, PermissionFlagsBits.ReadMessageHistory] }
-                ]
-            });
-
-            await db.addTicket(ticketChannel.id, {
-                guildId: guild.id, channelId: ticketChannel.id, userId: targetUser.id,
-                category: 'atendimento', number: ticketNumber, createdAt: Date.now(), status: 'open', claimedBy: null
-            });
-
-            await this.registerTicketChannel(ticketChannel.id, {
-                guildId: guild.id, userId: targetUser.id,
-                category: 'atendimento', number: ticketNumber, createdAt: Date.now()
-            });
-
-            const buttons = new ActionRowBuilder().addComponents(
-                new ButtonBuilder().setCustomId('ticket_close').setLabel('Fechar Ticket').setStyle(ButtonStyle.Danger).setEmoji('🔒'),
-                new ButtonBuilder().setCustomId('ticket_claim').setLabel('Assumir').setStyle(ButtonStyle.Primary).setEmoji('🙋')
-            );
-
-            const roleMention = connection?.staffRoleId ? `<@&${connection.staffRoleId}>` : '';
-            const motivoEmbed = new EmbedBuilder()
-                .setColor(0x5865F2)
-                .setTitle('🎓 Atendimento Aberto')
-                .setDescription(`**Staff:** ${staff}\n**Motivo:** ${motivo}`)
-                .setTimestamp();
-
-            await ticketChannel.send({ content: `${targetUser} ${roleMention}`, embeds: [motivoEmbed], components: [buttons] });
-            await this.startAutoAttendant(ticketChannel, targetUser, guild.id);
-
-            await this.logTicketOpen(guild, {
-                number: ticketNumber,
-                channelName: ticketChannel.name,
-                channelId: ticketChannel.id,
-                guildId: guild.id,
-                category: 'atendimento',
-                userId: targetUser.id,
-                createdAt: Date.now(),
-            }, { staffId: staff.id, motivo });
-
-            sendLog('🎓 Atendimento #' + String(ticketNumber).padStart(4, '0') + ' aberto por ' + staff.tag + ' para ' + targetUser.tag + ' | ' + motivo, 'info', 'tickets');
-
-            const msg = { content: `✅ Atendimento criado para ${targetUser}: ${ticketChannel}`, flags: 64 };
-            if (interaction.deferred) return interaction.editReply(msg);
-            return interaction.reply(msg);
-        } catch (error) {
-            // mesmo tratamento do createTicket: numero reservado e nao
-            // registrado volta para o contador
-            if (!this.isTicketRegistered(ticketNumber)) this.releaseTicketNumber(ticketNumber);
-            console.error('❌ ERRO ATENDIMENTO:', error.message);
-            sendLog('❌ Erro ao criar atendimento: ' + error.message, 'error', 'system');
-            const msg = { content: '❌ Erro ao criar atendimento.' };
-            if (interaction.deferred) return interaction.editReply(msg);
-            return interaction.reply({ ...msg, flags: 64 });
-        }
+        return this.criarTicketPara(interaction, 'atendimento', { usuario: targetUser, motivo });
     }
 
     static delay(ms) { return new Promise(r => setTimeout(r, ms)); }
